@@ -43,7 +43,7 @@ Przed normalnym użyciem sprawdź na V7 skanowanie, odczyt SMS, wysyłkę na wł
 W LuCI otwórz Status → Setup • Tryb pracy lub Status → DNS. No-IP jest wyłącznie w Usługi → Dynamic DNS. Jeśli przeglądarka nadal pokazuje dawny widok, odśwież stronę przez Ctrl+F5 i sprawdź wersję obrazu. Przed zmianami zrób kopię konfiguracji. Kreator przygotowuje zmiany UCI do przeglądu w LuCI. Wybierz zwykłe „Zapisz i zastosuj” z kontrolą połączenia lub wycofaj zmiany. Nie stosuj bez sprawdzenia.
 
 - Router używa WAN i wyłącza automatyczny start QMI.
-- AP zachowuje adres LAN i sieć Wi-Fi. Przed przełączeniem ustaw wolny adres LAN w podsieci głównego routera poza jego pulą DHCP. Połącz LAN z LAN po wyłączeniu serwera DHCP. Port WAN pozostaje oddzielny. Powrót do routera przywraca ustawienia DHCP i RA zapamiętane przez kreator.
+- AP korzysta z adresu LAN podanego w kreatorze. Wybierz wolny adres LAN w podsieci głównego routera poza jego pulą DHCP. Połącz LAN z LAN po wyłączeniu serwera DHCP. Port WAN pozostaje oddzielny. Powrót do routera przywraca ustawienia DHCP i RA zapamiętane przez kreator.
 - Awaryjna SIM używa mwan3 dla IPv4. Przy standardowej konfiguracji WAN kreator ustawia metryki tras 10 i 20, włącza QMI w strefie WAN i tworzy regułę preferującą kabel. Wpisz właściwy APN. PIN ustaw wcześniej w LuCI. Utrata połączenia może przerwać trwające sesje.
 - Pomocnicza SIM rozdziela nowe połączenia IPv4 między WAN i LTE z wagami 3 i 1. Nie sumuje przepustowości jednego pobierania. Oba tryby testują dostęp do 1.1.1.1 i 9.9.9.9. Mogą naliczać opłaty za transmisję. Sprawdź status mwan3, odłącz i ponownie podłącz kabel WAN. IPv6 pozostaje poza polityką przełączania.
 - DNS zmienia przekazywanie zapytań w dnsmasq. Własne reguły wymagają edycji w LuCI. DDNS służy do aktualizacji nazwy hosta, np. No-IP.
@@ -83,3 +83,11 @@ TL-MR6400 V7 ma slot Nano-SIM. Instalacja wymaga zgodnej wymiennej eUICC, modemu
 2. Połącz się przez SSH z aktualnym adresem LAN routera. Uruchom mr6400-esim check, następnie mr6400-esim install.
 3. Podaj pełny ciąg LPA z kodu QR w ukrytym polu terminala. Potwierdź przez TAK. Nie przesyłaj kodu w logach. Podczas pobierania administratorzy z dostępem do listy procesów mogą zobaczyć argumenty lpac.
 4. Sprawdź lpac profile list. Instalator nie przełącza profili. Aktywacja przez lpac profile enable ICCID może odłączyć dotychczasowe LTE, więc pracuj przez LAN. Jeśli operator wymaga dodatkowego kodu potwierdzenia, skorzystaj z narzędzia operatora.
+
+## Zmiana adresu panelu i powrót przez LAN
+
+Przy zmianie adresu w Setup wybierz zwykłe „Zapisz i zastosuj”. Zostaw kartę otwartą. Panel po potwierdzeniu przyjęcia zmian przez LuCI sprawdza nowy prywatny adres na dotychczasowym porcie i protokole. Po wykryciu obrazu MR6400 otwiera prosty panel. Zaloguj się od razu. Sesja i token nie są przenoszone. Jeżeli przeglądarka zablokuje połączenie lub stosujesz inny certyfikat, otwórz nowy adres ręcznie przed upływem czasu wycofania.
+
+AP i WDS opcjonalnie dodają drugi adres LAN 169.254.64.1/16. Opcja domyślnie zaznaczona w kreatorze nie zmienia wcześniejszych instalacji. Wyłącz ją, jeśli ten adres jest już zajęty. Przy braku DHCP podłącz komputer bezpośrednio do LAN, wyłącz Wi-Fi komputera i ustaw Ethernet na 169.254.64.2 z maską 255.255.0.0 bez bramy. Otwórz http://169.254.64.1/ i po zakończeniu przywróć DHCP komputera. To dodatkowy adres LAN, nie oddzielna sieć zarządzania.
+
+W Prosty panel → SIM → Internet mobilny wpisz APN operatora i wybierz IPv4, IPv4 + IPv6 lub IPv6. Zapisz APN i zatwierdź w LuCI. Dla nowego profilu wybierz następnie tryb z SIM w Setup. Zmiana APN aktywnego profilu QMI może chwilowo przerwać połączenie.

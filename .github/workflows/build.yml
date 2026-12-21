@@ -50,6 +50,7 @@ jobs:
           sh -n overlay/luci/usr/libexec/rpcd/mr6400
           node --check overlay/luci/www/luci-static/resources/view/status/easy.js
           node tools/test_setup.js
+          node tools/test_handoff.js
           python3 tools/test_panel.py
           sh -n overlay/luci/etc/init.d/mr6400-reconnect
           python3 tools/test_reconnect.py

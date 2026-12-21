@@ -37,7 +37,9 @@ function checkLink(mode,opt,lan,zone) {
     if (!validHost(opt.ip) || !validHost(opt.gateway) || opt.ip===opt.gateway ||
         (opt.ip.split('.').slice(0,3).join('.')===opt.gateway.split('.').slice(0,3).join('.'))!==isBridge(mode))
       throw Error(isBridge(mode)?'Podaj dwa różne adresy w tej samej sieci /24.':'Dla WISP wybierz inną podsieć /24 niż sieć główna.');
-    const addresses=list(lan.ipaddr);
+    const addresses=list(lan.ipaddr).filter(ip=>!(isBridge(prev) && read('rescue')==='1' && ip==='169.254.64.1/16'));
+    if (opt.rescue && isBridge(mode) && opt.ip.startsWith('169.254.'))
+      throw Error('Wybierz adres zarządzania spoza puli awaryjnej 169.254.0.0/16.');
     if (addresses.length!==1 || !validHost(String(addresses[0]).replace(/\/24$/,'')) ||
         (lan.netmask && lan.netmask!=='255.255.255.0'))
       throw Error('Niestandardowa adresacja LAN. Użyj ustawień zaawansowanych.');
@@ -75,8 +77,11 @@ function configureLink(mode,opt,zone) {
     }
     // Snapshot config_generate uses list ipaddr with a CIDR prefix.
     const original=uci.get('network','lan','ipaddr');
-    const cidr=Array.isArray(original) || String(original).endsWith('/24');
-    write('network','lan',{ipaddr:cidr?[opt.ip+'/24']:opt.ip,netmask:cidr?null:'255.255.255.0',
+    const rescue=isBridge(mode) && opt.rescue;
+    const cidr=rescue || Array.isArray(original) || String(original).endsWith('/24');
+    const addresses=[opt.ip+'/24'];
+    if (rescue) addresses.push('169.254.64.1/16');
+    write('network','lan',{ipaddr:cidr?addresses:opt.ip,netmask:cidr?null:'255.255.255.0',
       gateway:isBridge(mode)?opt.gateway:null,dns:isBridge(mode)?[opt.gateway]:null});
   } else if (changesLan(prev)) {
     for (const k of ['ipaddr','netmask','gateway','dns']) {
@@ -131,6 +136,20 @@ return baseclass.extend({
       write('wireless','radio0',{channel:'auto'});
     }
     write('wireless','radio0',{disabled:'0'});
+  },
+
+  apn(value,pdp) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$/.test(value) || !['ipv4','ipv6','ipv4v6'].includes(pdp))
+      throw Error('Sprawdź APN operatora oraz typ połączenia.');
+    const sims=uci.sections('network','interface').filter(s=>s.proto==='qmi');
+    if (sims.length>1 || (!sims.length && uci.get('network','lte')))
+      throw Error('Wybierz właściwy interfejs QMI w ustawieniach zaawansowanych.');
+    const id=sims[0]?.['.name'] || 'lte';
+    if (!sims.length) {
+      uci.add('network','interface',id);
+      write('network',id,{proto:'qmi',device:'/dev/cdc-wdm0',auto:'0'});
+    }
+    write('network',id,{apn:value,pdptype:pdp});
   },
 
   dns(provider) {
@@ -207,6 +226,6 @@ return baseclass.extend({
       }
     }
     if (mode==='wisp') write('dhcp','lan',{ignore:'0'});
-    write('mrsetup','main',{mode});
+    write('mrsetup','main',{mode,rescue:ap && opt.rescue?'1':null});
   }
 });

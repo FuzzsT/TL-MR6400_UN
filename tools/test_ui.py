@@ -21,7 +21,7 @@ const L={env:{requestpath:['admin','status','easy']},toArray:v=>v?[v]:[],url:(..
 const reviewed=[];
 const uci={load:async()=>{},get:()=>null,sections:()=>[],changes:async()=>({}),save:async()=>reviewed.push('save')};
 const ui={changes:{init:async()=>{},displayChanges:()=>reviewed.push('review')}};
-const mrsetup={station:()=>null,mode:(mode,apn)=>reviewed.push(mode,apn),dns:provider=>reviewed.push(provider)};
+const mrsetup={apn:(value,pdp)=>reviewed.push(value,pdp),station:()=>null,mode:(mode,apn)=>reviewed.push(mode,apn),dns:provider=>reviewed.push(provider)};
 const net={isUp:()=>true,getProtocol:()=>'qmi',getName:()=>'lte',getL3Device:()=>null,getIPAddr:()=>'10.0.0.1',getUptime:()=>120};
 const sent=[];
 const radio={isUp:()=>true,getWifiNetworks:async()=>[],getName:()=>'radio0',getScanList:async()=>[
@@ -60,6 +60,8 @@ async function click(title) {
     }
     if(tab==='Setup'){
       const mode=panel.querySelector('select');
+      mode.value='ap'; mode.onchange();
+      if(!panel.innerText.includes('169.254.64.1') || !panel.innerText.includes('192.168.1.220'))throw Error('AP rescue');
       mode.value='wds'; mode.onchange();
       for(let i=0;i<12;i++)await Promise.resolve();
       const found=panel.querySelectorAll('select')[1];
@@ -89,6 +91,12 @@ async function click(title) {
       select.value='quad9'; select.onchange();
       await click('Przejrzyj zmiany');
       if(reviewed.join(',')!=='backup,internet,save,review,quad9,save,review')throw Error('changes');
+    }
+    if(tab==='SIM'){
+      panel.querySelector('input').value='internet';
+      panel.querySelector('select').value='ipv4v6';
+      await click('Zapisz APN');
+      if(reviewed.slice(-4).join(',')!=='internet,ipv4v6,save,review')throw Error('APN review');
     }
     if(tab==='SIM' && (!panel.innerText.includes('260-01') || !panel.innerText.includes('11.8 dB')))throw Error('LTE');
     if(!panel.innerText.includes(value))throw Error(tab);

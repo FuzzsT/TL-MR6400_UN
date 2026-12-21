@@ -2,6 +2,7 @@
 'require baseclass';
 'require network';
 'require rpc';
+'require request';
 'require uci';
 'require ui';
 'require mrsetup';
@@ -11,7 +12,7 @@ for (const [method, params] of Object.entries({
   carrier: [], signal: [], sent: [], clearSent: [], euicc: [], probe: [], reconnect: [], dnsLocal: [], dnsPublic: [], inbox: ['store'], message: ['store','id'], send: ['number','body']
 })) methods[method] = rpc.declare({ object: 'mr6400', method, params, reject: true });
 
-async function request(method, ...args) {
+async function callRouter(method, ...args) {
   const result = await methods[method](...args);
   if (result.error) throw new Error({
     station: 'Brak aktywnego klienta. Sprawdź Network → Wireless.',
@@ -167,7 +168,7 @@ async function wifiPage(show) {
     recovery.append(button('Połącz ponownie',async()=>{
       note.textContent='Sprawdzam klienta…';
       try {
-        const r=await request('reconnect');
+        const r=await callRouter('reconnect');
         note.textContent=r.connected?'Klient jest już połączony. Sprawdź adres IP i bramę.':'Zlecono ponowne połączenie. Odśwież stan po kilkunastu sekundach.';
       } catch(e) { note.textContent=e.message; }
     }));
@@ -195,6 +196,104 @@ async function wifiPage(show) {
     }
   } catch(e) { detail.append(node('p','Nie można odczytać stanu radia. '+e.message)); }
   return grid(info,mapping,card('Sieci w pobliżu',scan,link('Konfiguruj połączenie ↗','status/mrsetup'),nearby),recovery);
+}
+
+function lanHost() {
+  const value=uci.get('network','lan','ipaddr');
+  return String(Array.isArray(value)?value[0]:value || '').split('/')[0];
+}
+
+function panelAddress(ip) {
+  if (!/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.)/.test(ip) ||
+      !/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) || ip.split('.').some(x=>Number(x)>255)) return null;
+  const url=new URL(L.url('admin','status','easy'),window.location.href);
+  if (!['http:','https:'].includes(url.protocol)) return null;
+  url.hostname=ip;
+  return url;
+}
+
+let stopHandoff=()=>{};
+function followAddress(ip,rescue) {
+  stopHandoff();
+  const target=panelAddress(ip);
+  if (!target || target.hostname===window.location.hostname) return;
+  // LuCI starts its rollback timer only after a checked apply. Never forward a session or token.
+  let applied=false;
+  const observe=response=>{
+    if (response.status===200 && response.url &&
+        new URL(response.url,window.location.href).pathname===L.url('admin','uci','apply_rollback')) applied=true;
+  };
+  request.addInterceptor(observe);
+  let deadline=Date.now()+300000, started=false, stopped=false, timer;
+  function cancel() {
+    if (stopped) return;
+    stopped=true;
+    request.removeInterceptor(observe);
+    clearTimeout(timer);
+    document.removeEventListener('uci-reverted',cancel);
+    window.removeEventListener('pagehide',cancel);
+  }
+  stopHandoff=cancel;
+  document.addEventListener('uci-reverted',cancel);
+  window.addEventListener('pagehide',cancel);
+  function poll() {
+    if (stopped || Date.now()>deadline) return cancel();
+    if (!started) {
+      if (applied) {
+        started=true;
+        deadline=Date.now()+1000*(L.env.apply_rollback || 90);
+        const banner=node('aside',null,'mrMove');
+        banner.setAttribute('role','status');
+        const a=node('a','Otwórz '+ip);
+        a.href=target.href;
+        banner.append(node('strong','Szukam panelu pod nowym adresem… '),a);
+        if (rescue) banner.append(node('div','Bez DHCP podłącz LAN i ustaw na komputerze 169.254.64.2 / 255.255.0.0.'));
+        document.body.append(banner);
+        const clean=cancel;
+        banner.addEventListener('click',()=>clean());
+        setTimeout(()=>banner.remove(),1000*(L.env.apply_rollback || 90));
+      }
+    } else {
+      for (const url of [target,...(rescue && Date.now()>deadline-1000*((L.env.apply_rollback||90)-12)?[panelAddress('169.254.64.1')]:[])]) {
+        const image=new Image();
+        image.referrerPolicy='no-referrer';
+        image.onload=()=>{
+          if (!stopped && Date.now()<deadline && image.naturalWidth===64 && image.naturalHeight===7) {
+            cancel();
+            window.location.replace(url.href);
+          }
+        };
+        image.src=url.origin+'/mr6400-online.svg?t='+Date.now();
+      }
+    }
+    timer=setTimeout(poll,started?1800:350);
+  }
+  poll();
+}
+
+function apnSettings() {
+  const net=uci.sections('network','interface').find(s=>s.proto==='qmi');
+  const label=node('label','APN operatora'), value=node('input'), type=node('select');
+  value.placeholder='np. internet';
+  value.value=net?.apn || '';
+  value.maxLength=100;
+  value.autocomplete='off';
+  label.append(value);
+  type.setAttribute('aria-label','Typ połączenia LTE');
+  for (const [k,v] of [['ipv4','IPv4'],['ipv4v6','IPv4 + IPv6'],['ipv6','IPv6']]) type.add(new Option(v,k));
+  type.value=net?.pdptype || 'ipv4';
+  const status=node('p',net?'Zmiana może na chwilę przerwać połączenie LTE.':'Nowy profil pozostanie wyłączony do wyboru trybu SIM w Setup.');
+  const save=button('Zapisz APN',async()=>{
+    try {
+      if (Object.keys(await uci.changes()).length) throw Error('Najpierw zatwierdź lub wycofaj oczekujące zmiany.');
+      mrsetup.apn(value.value.trim(),type.value);
+      await uci.save();
+      await ui.changes.init();
+      status.textContent='Sprawdź i zatwierdź zmiany w LuCI.';
+      ui.changes.displayChanges();
+    } catch(e) { status.textContent=e.message; }
+  });
+  return card('Internet mobilny',label,type,status,save,node('br'),link('PIN i uwierzytelnianie ↗','network/network'));
 }
 
 async function settings(tab) {
@@ -236,8 +335,27 @@ async function settings(tab) {
   const gateway=input('Adres głównego routera','192.168.1.1');
   const password=input('Hasło Wi-Fi głównego routera','','password');
   password.control.autocomplete='new-password';
+  if (!dns && ['ap','wds'].includes(saved)) {
+    ip.control.value=lanHost() || ip.control.value;
+    gateway.control.value=uci.get('network','lan','gateway') || gateway.control.value;
+  }
   const address=node('div'), wifi=node('div'), found=node('select'), scanStatus=node('p');
-  address.append(ip.field,gateway.field,node('p','To przykładowe adresy. Sprawdź, czy adres jest wolny i poza pulą DHCP. Po zmianie otwórz nowy adres routera i potwierdź ustawienia. Pracuj po kablu LAN.'));
+  const rescue=node('input'), safety=node('label',' Awaryjny adres LAN • 169.254.64.1');
+  rescue.type='checkbox';
+  rescue.checked=true;
+  safety.prepend(rescue);
+  const plan=node('div',null,'mrPlan');
+  function previewAddress() {
+    const isAP=['ap','wds'].includes(select.value);
+    safety.hidden=!isAP;
+    plan.replaceChildren(node('strong','Panel po zmianie • '+ip.control.value),
+      node('p',isAP?'DHCP zapewnia główny router. Pracuj po kablu LAN. Po zastosowaniu zaloguj się ponownie pod nowym adresem.':'MR6400 przydzieli adres z nowej sieci. Odnów połączenie Ethernet i zaloguj się ponownie.'));
+    if (select.value==='ap') plan.append(node('p','Po wyłączeniu DHCP połącz LAN głównego routera z LAN tego urządzenia. Port WAN pozostaje oddzielny.'));
+    if (isAP && rescue.checked) plan.append(node('p','Bez DHCP ustaw ręcznie na komputerze 169.254.64.2 z maską 255.255.0.0. Panel awaryjny działa w sieci LAN pod 169.254.64.1.'));
+  }
+  ip.control.oninput=previewAddress;
+  rescue.onchange=previewAddress;
+  address.append(ip.field,gateway.field,safety,plan);
   found.setAttribute('aria-label','Znalezione sieci');
   const savedSta=dns?null:mrsetup.station();
   const reuse=node('input'), reuseLabel=node('label',' Użyj zapisanej sieci • '+(savedSta?.ssid || ''));
@@ -269,14 +387,16 @@ async function settings(tab) {
   wifi.append(reuseLabel,credentials);
   credentials.append(scan,scanStatus,found,password.field,lockLabel,node('p','Domyślnie router szuka zapisanej sieci na wszystkich dostępnych kanałach. Blokadę zaznacz tylko wtedy, gdy chcesz używać konkretnego punktu.'));
 
+  const bridgeIP=ip.control.value;
   let previous='';
   select.onchange = () => {
     const m=select.value;
     address.hidden=!['ap','wds','wisp'].includes(m);
     wifi.hidden=!['wds','wisp'].includes(m);
     if (m==='wisp' && previous!=='wisp') ip.control.value='192.168.2.1';
-    if (previous==='wisp' && m!=='wisp') ip.control.value='192.168.1.220';
+    if (previous==='wisp' && m!=='wisp') ip.control.value=bridgeIP;
     previous=m;
+    previewAddress();
     reuseLabel.hidden=!(m==='wisp' && savedSta?.ssid);
     reuse.checked=!reuseLabel.hidden;
     reuse.onchange();
@@ -289,15 +409,19 @@ async function settings(tab) {
     try {
       if (!select.value) throw Error('Najpierw wybierz opcję.');
       if (Object.keys(await uci.changes()).length) throw Error('Najpierw zastosuj lub wycofaj oczekujące zmiany w LuCI.');
+      stopHandoff();
+      const oldIP=dns?'':lanHost();
       if (dns) mrsetup.dns(select.value);
       else {
         if (!address.hidden && !window.confirm('Zmiana adresu LAN na '+ip.control.value+'. Sprawdź adres i połączenie kablowe. Przejść do podglądu?')) return;
         mrsetup.mode(select.value,apn.value.trim(),{ip:ip.control.value.trim(),gateway:gateway.control.value.trim(),
-          reuse:reuse.checked,bss:results[found.value],lock:lock.checked,key:password.control.value});
+          rescue:!safety.hidden && rescue.checked,reuse:reuse.checked,bss:results[found.value],lock:lock.checked,key:password.control.value});
         password.control.value='';
       }
+      const nextIP=dns?'':lanHost();
       await uci.save();
       await ui.changes.init();
+      if (oldIP && nextIP && oldIP!==nextIP) followAddress(nextIP,!safety.hidden && rescue.checked);
       status.textContent='Sprawdź listę i wybierz Zapisz i zastosuj lub Wycofaj.';
       ui.changes.displayChanges();
     } catch(e) { status.textContent=e.message; }
@@ -305,7 +429,7 @@ async function settings(tab) {
   const detail = dns ? card('DNS i nazwy hostów',
     row('Serwery ręczne',L.toArray(uci.sections('dhcp','dnsmasq')[0]?.server).join(', ') || 'brak'),
     link('Zaawansowane ustawienia DNS ↗','network/dns')) :
-    card('Przed zmianą',row('Adres LAN',uci.get('network','lan','ipaddr')),
+    card('Przed zmianą',row('Adres LAN',lanHost()),
       link('Ustawienia LAN, WAN i PIN SIM ↗','network/network'),node('br'),
       link('Kopia konfiguracji ↗','system/flash'),node('br'),link('Stan MultiWAN ↗','status/mwan3/overview'),
       node('p','Kreator obsługuje jeden modem QMI i standardową strefę WAN. Monitorowanie łączy używa ICMP do 1.1.1.1 i 9.9.9.9.'));
@@ -315,7 +439,7 @@ async function settings(tab) {
       button('Sprawdź DNS',async()=>{
         result.textContent='Sprawdzanie…';
         try {
-          const local=await request('dnsLocal'), direct=await request('dnsPublic');
+          const local=await callRouter('dnsLocal'), direct=await callRouter('dnsPublic');
           result.textContent='DNS routera '+(local.ok?'działa':'nie odpowiedział')+' • 1.1.1.1 '+(direct.ok?'działa':'nie odpowiedział')+'. '+
             (local.ok?'Jeśli problem trwa, sprawdź adres DNS na komputerze i ustawienie bezpiecznego DNS w przeglądarce.':
               direct.ok?'Wybierz Cloudflare i przejrzyj zmiany. Sprawdź ponownie po zastosowaniu.':
@@ -338,6 +462,10 @@ return baseclass.extend({
       #mrpanel .mrWait{background:#ffedc5;color:#734300}
       #mrpanel input[type=checkbox]{display:inline-block;width:auto;margin-right:8px}
       #mrpanel button:focus-visible{outline:3px solid #d98400;outline-offset:2px}
+      #mrpanel .mrPlan{padding:14px;background:#e6f5f2;border-left:4px solid #00766d;border-radius:8px;margin:12px 0}
+      #mrpanel .mrPlan p{margin:6px 0}
+      .mrMove{position:fixed;inset:auto 4% 5%;z-index:2147483647;background:#063f4c;color:white;border-radius:12px;padding:18px;text-align:center;overflow-wrap:anywhere}
+      .mrMove a{color:white;text-decoration:underline}
       #mrpanel .mrhead{background:#075566;color:white;padding:22px;font-size:19px}
       #mrpanel a{color:#006e68;font-weight:600;display:inline-block;padding:8px 0}
       #mrpanel .mrhead a{color:white;font-size:14px;padding:7px 12px;border:1px solid #ffffff80;border-radius:9px}
@@ -411,7 +539,7 @@ return baseclass.extend({
           sending = true;
           receipt.textContent = 'Wysyłanie…';
           try {
-            const result = await request('send',target,msg);
+            const result = await callRouter('send',target,msg);
             if (!result.ok) throw new Error();
             receipt.textContent = 'Modem przyjął SMS. Doręczenie nie jest potwierdzone.';
             if (simplify(body.value) === msg) body.value = '';
@@ -426,7 +554,7 @@ return baseclass.extend({
         let generation=0, selected=0;
         async function historyList() {
           try {
-            const {records}=await request('sent');
+            const {records}=await callRouter('sent');
             const entries=(records || '').split('\n').filter(Boolean).reverse();
             sentList.replaceChildren(node('p',entries.length?'Ostatnie odpowiedzi i nowe SMS-y':'Brak wysłanych wiadomości.'));
             for (const line of entries) {
@@ -444,7 +572,7 @@ return baseclass.extend({
           const label=store==='sim'?'SIM':'Modem';
           list.replaceChildren(node('p',label+' • pobieranie…'));
           try {
-            const ids = await request('inbox',store);
+            const ids = await callRouter('inbox',store);
             if (!Array.isArray(ids)) throw new Error('Brak listy SMS.');
             if (generation !== ticket) return;
             list.replaceChildren(node('p',(store==='sim'?'SIM':'Modem')+' • Wiadomości: '+ids.length));
@@ -452,7 +580,7 @@ return baseclass.extend({
               const token = ++selected;
               detail.replaceChildren(node('p','Odczyt…'));
               try {
-                const m = await request('message',store,String(id));
+                const m = await callRouter('message',store,String(id));
                 if (token !== selected) return;
                 detail.replaceChildren(row(m.sender?'Od':'Do',m.sender || m.receiver),
                   node('p',m.timestamp),node('p',m.text ?? 'Nieobsługiwany format SMS'));
@@ -467,7 +595,7 @@ return baseclass.extend({
           card('Wysłane',node('p','Do 20 wiadomości wysłanych przez panel. Historia znika po restarcie routera.'),sentList,
             button('Wyczyść wysłane',async()=>{
               if (!window.confirm('Usunąć lokalne kopie wysłanych SMS-ów?')) return;
-              try { await request('clearSent'); await historyList(); }
+              try { await callRouter('clearSent'); await historyList(); }
               catch(e) { sentList.textContent=e.message; }
             }))));
         await Promise.all([historyList(),refreshInbox()]);
@@ -478,6 +606,7 @@ return baseclass.extend({
         await network.flushCache();
         if (current !== revision) return;
         if (tab === 'SIM') {
+          await loadConfigs(['network']);
           const nets = (await network.getNetworks()).filter(n=>n.getProtocol()==='qmi');
           const info = card('Karta SIM i LTE',refresh,button('Skrzynka SMS',()=>show('SMS')));
           if (current !== revision) return;
@@ -485,21 +614,19 @@ return baseclass.extend({
           const esim=card('eSIM',chip,button('Sprawdź eUICC',async()=>{
             chip.textContent='Sprawdzam dostęp do karty…';
             try {
-              const r=await request('euicc');
+              const r=await callRouter('euicc');
               chip.textContent=r.ready?'Wykryto eUICC. Połącz się przez SSH z routerem i uruchom mr6400-esim install. Wprowadź kod LPA od operatora w terminalu.':'Brak potwierdzenia eUICC. Sprawdź kartę, PIN oraz obsługę QMI. Jeśli modem był zajęty, ponów test.';
             } catch(e) { chip.textContent=e.message; }
           }),node('p','Instalacja wymaga internetu. Kod aktywacyjny podaj wyłącznie w sesji SSH.'));
-          page.replaceChildren(grid(info,esim,...nets.map(traffic),card('Dane komórkowe',
-            node('p','Liczniki dotyczą interfejsu od uruchomienia. Skonfiguruj QMI i APN swojego operatora.'),
-            link('Ustawienia interfejsów ↗','network/network'))));
+          page.replaceChildren(grid(info,apnSettings(),...nets.map(traffic),esim));
           try {
-            const c = await request('carrier');
+            const c = await callRouter('carrier');
             info.append(row('Operator',carrierLabel(c)),row('Rejestracja',c.registration==='registered'?'Zarejestrowano':c.registration),
               row('Roaming',c.roaming == null ? null : c.roaming?'Tak':'Nie'));
           } catch(e) { info.append(node('p',e.message)); }
           if (current !== revision) return;
           try {
-            const s = await request('signal');
+            const s = await callRouter('signal');
             info.append(row('Technologia',s.type));
             for (const key of ['rsrp','rsrq','rssi','snr'])
               if (s[key]!=null) info.append(row(key.toUpperCase(),Number(s[key].toFixed(1))+(['rsrp','rssi'].includes(key)?' dBm':' dB')));
@@ -512,7 +639,7 @@ return baseclass.extend({
           const mode=uci.get('mrsetup','main','mode');
           const test=node('p','Test z routera sprawdza adres IP i rozwiązywanie nazw.');
           const checks=card('Połączenie urządzeń',row('Tryb z kreatora',({wds:'Most WDS',wisp:'Router Wi-Fi (WISP)',ap:'AP kablowy',sim:'LTE',router:'Router WAN',backup:'WAN + awaryjna SIM',balance:'WAN + SIM'})[mode] || 'Nie wybrano'),
-            row('Adres LAN',uci.get('network','lan','ipaddr')),
+            row('Adres LAN',lanHost()),
             row('DHCP dla klientów',uci.get('dhcp','lan','ignore')==='1'?'Wyłączony na MR6400':'Włączony w konfiguracji'));
           const local=uci.sections('wireless','wifi-iface').filter(i=>i.mode==='ap' && i.disabled!=='1');
           const names=v=>Array.isArray(v)?v:String(v||'').split(/\s+/);
@@ -540,7 +667,7 @@ return baseclass.extend({
             test,button('Sprawdź internet',async()=>{
               test.textContent='Sprawdzanie…';
               try {
-                const ip=await request('probe'), dns=await request('dnsLocal');
+                const ip=await callRouter('probe'), dns=await callRouter('dnsLocal');
                 test.textContent='Ping 1.1.1.1 • '+(ip.ok?'OK':'brak odpowiedzi')+'\nDNS example.org • '+(dns.ok?'OK':'brak odpowiedzi')+'\n'+
                   (ip.ok && dns.ok?'Router ma łączność. Jeśli klienci nie działają, sprawdź ich DHCP, bramę i zaporę.':ip.ok?'Sprawdź ustawienia DNS.':dns.ok?'DNS działa. Ping może być blokowany.':'Sprawdź uplink i bramę przed zmianą DNS.');
               }
