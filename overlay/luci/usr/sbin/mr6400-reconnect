@@ -1,0 +1,14 @@
+#!/bin/sh
+# One bounded check after startup. Do not disturb a connected client.
+if [ "$1" = boot ]; then sleep 45; fi
+clients="$(ubus call network.wireless status | jsonfilter -e '@.radio0.interfaces[@.config.mode="sta"].ifname')"
+case "$clients" in ''|*[!A-Za-z0-9_.-]*) exit 2;; esac
+ctl() { wpa_cli -p /var/run/wpa_supplicant -i "$clients" "$1" 2>/dev/null; }
+state="$(ctl status | sed -n 's/^wpa_state=//p')"
+case "$state" in
+  COMPLETED) echo connected; exit 0;;
+  DISCONNECTED|INACTIVE|SCANNING) ;;
+  *) exit 1;;
+esac
+[ "$(ctl reassociate)" = OK ] || exit 1
+echo requested

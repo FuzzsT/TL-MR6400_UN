@@ -2,7 +2,7 @@
 # rpcd exec plugin. Methods are authorised separately by rpcd.
 export LC_ALL=C
 if [ "$1" = list ]; then
-    echo '{"signal":{},"carrier":{},"inbox":{"store":""},"message":{"store":"","id":""},"send":{"number":"","body":""},"probe":{},"dnsLocal":{},"dnsPublic":{}}'
+    echo '{"signal":{},"carrier":{},"inbox":{"store":""},"message":{"store":"","id":""},"send":{"number":"","body":""},"probe":{},"reconnect":{},"dnsLocal":{},"dnsPublic":{}}'
     exit 0
 fi
 [ "$1" = call ] || exit 1
@@ -26,7 +26,7 @@ valid_sms() {
 # END validation
 
 case "$2" in
-    inbox|message|send)
+    inbox|message|send|reconnect)
         grep -q '^root:[^!:*][^:]*:' /etc/shadow || fail password;;
 esac
 case "$2" in
@@ -39,6 +39,14 @@ case "$2" in
         else
             echo '{"ok":false}'
         fi
+        exit 0;;
+    reconnect)
+        result=$(/usr/sbin/mr6400-reconnect)
+        case "$?" in
+            0) if [ "$result" = connected ]; then echo '{"connected":true}'; else echo '{"requested":true}'; fi;;
+            2) fail station;;
+            *) fail retry;;
+        esac
         exit 0;;
     probe)
         if ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1; then

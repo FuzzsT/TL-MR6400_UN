@@ -8,12 +8,14 @@
 
 const methods = {};
 for (const [method, params] of Object.entries({
-  carrier: [], signal: [], probe: [], dnsLocal: [], dnsPublic: [], inbox: ['store'], message: ['store','id'], send: ['number','body']
+  carrier: [], signal: [], probe: [], reconnect: [], dnsLocal: [], dnsPublic: [], inbox: ['store'], message: ['store','id'], send: ['number','body']
 })) methods[method] = rpc.declare({ object: 'mr6400', method, params, reject: true });
 
 async function request(method, ...args) {
   const result = await methods[method](...args);
   if (result.error) throw new Error({
+    station: 'Brak aktywnego klienta. Sprawdź Network → Wireless.',
+    retry: 'Klient nie jest gotowy. Sprawdź hasło i zasięg.',
     busy: 'Modem jest zajęty. Spróbuj za chwilę.',
     modem: 'Sprawdź, czy router wykrył jeden modem QMI.',
     invalid: 'Sprawdź numer i treść wiadomości.',
@@ -116,11 +118,17 @@ async function scanWifi(progress) {
   try { return await scanning; } finally { scanning=null; }
 }
 
+async function loadConfigs(names) {
+  await Promise.all(names.map(async name=>{
+    try { await uci.load([name]); }
+    catch(e) { throw Error('Nie można odczytać konfiguracji '+name+'. Zaloguj się ponownie jako administrator. '+e.message); }
+  }));
+}
 async function wifiPage(show) {
-  await uci.load(['wireless','mrsetup']);
+  await loadConfigs(['wireless','network']);
   const conf=uci.get('wireless','radio0') || {};
-  const uplink=uci.get('wireless','mr_uplink');
-  const managed=uplink?.mode==='sta' && ['wds','wisp'].includes(uci.get('mrsetup','main','mode'));
+  const uplink=mrsetup.station();
+  const managed=uplink?.mode==='sta';
   const detail=node('div'), nearby=node('div'), note=node('p');
   const info=card('Wi-Fi 2,4 GHz',detail,button('Odśwież stan',()=>show('Wi-Fi')));
   const scan=button('Skanuj sieci',async()=>{
@@ -145,7 +153,24 @@ async function wifiPage(show) {
       } catch(e) { note.textContent=e.message; }
     });
   }
+  const mapping=card('Interfejsy Wi-Fi');
+  for (const iface of uci.sections('wireless','wifi-iface').filter(i=>i.device==='radio0')) {
+    const id=Array.isArray(iface.network)?iface.network[0]:iface.network;
+    const proto=id && uci.get('network',id,'proto');
+    mapping.append(row((iface.mode==='sta'?'Klient • ':'AP • ')+(iface.ssid || '—'),
+      (id || 'Brak przypisania')+(proto?' • '+proto:' • brak interfejsu')+(iface.disabled==='1'?' • wyłączony':'')));
+    if (iface.mode==='ap' && iface.disabled!=='1' && (!iface.encryption || iface.encryption==='none'))
+      mapping.append(node('p','Sieć lokalna jest otwarta. Ustaw szyfrowanie WPA2 i hasło w Wireless.'));
+  }
+  mapping.append(link('Interfaces ↗','network/network'),node('br'),link('Wireless ↗','network/wireless'));
   if (managed) {
+    recovery.append(button('Połącz ponownie',async()=>{
+      note.textContent='Sprawdzam klienta…';
+      try {
+        const r=await request('reconnect');
+        note.textContent=r.connected?'Klient jest już połączony. Sprawdź adres IP i bramę.':'Zlecono ponowne połączenie. Odśwież stan po kilkunastu sekundach.';
+      } catch(e) { note.textContent=e.message; }
+    }));
     recovery.append(row('Zapisana sieć',uplink.ssid),row('Blokada BSSID',uplink.bssid || 'Brak'),
       node('p','Automatyczny wybór zachowuje nazwę i hasło. Pozwala połączyć się z innym punktem tej sieci po zmianie kanału.'),
       action('Wybieraj kanał i punkt automatycznie','auto'),
@@ -169,13 +194,13 @@ async function wifiPage(show) {
       } else if (n.getMode()==='ap') detail.append(row('Sieć lokalna',n.isUp()?n.getActiveSSID():'Nieaktywna'));
     }
   } catch(e) { detail.append(node('p','Nie można odczytać stanu radia. '+e.message)); }
-  return grid(info,card('Sieci w pobliżu',scan,link('Konfiguruj połączenie ↗','status/mrsetup'),nearby),recovery);
+  return grid(info,mapping,card('Sieci w pobliżu',scan,link('Konfiguruj połączenie ↗','status/mrsetup'),nearby),recovery);
 }
 
 async function settings(tab) {
   const dns = tab==='DNS';
   const configs = dns ? ['dhcp','mrsetup'] : ['network','dhcp','firewall','mwan3','mrsetup','wireless'];
-  await uci.load(configs);
+  await loadConfigs(configs);
   const choices = dns ? {
     auto:'Automatycznie od dostawcy',cloudflare:'Cloudflare · 1.1.1.1',quad9:'Quad9 · 9.9.9.9',google:'Google · 8.8.8.8'
   } : {
@@ -214,9 +239,11 @@ async function settings(tab) {
   const address=node('div'), wifi=node('div'), found=node('select'), scanStatus=node('p');
   address.append(ip.field,gateway.field,node('p','To przykładowe adresy. Sprawdź, czy adres jest wolny i poza pulą DHCP. Po zmianie otwórz nowy adres routera i potwierdź ustawienia. Pracuj po kablu LAN.'));
   found.setAttribute('aria-label','Znalezione sieci');
-  const savedSta=dns?null:uci.get('wireless','mr_uplink');
+  const savedSta=dns?null:mrsetup.station();
   const reuse=node('input'), reuseLabel=node('label',' Użyj zapisanej sieci • '+(savedSta?.ssid || ''));
   reuse.type='checkbox';
+  if (savedSta && savedSta['.name']!=='mr_uplink')
+    reuseLabel.append(node('p','Kreator wyłączy dotychczasowy profil klienta i skopiuje jego dane do mrwifi. Oryginał pozostanie w Wireless.'));
   reuseLabel.prepend(reuse);
   const credentials=node('div');
   reuse.onchange=()=>{credentials.hidden=reuse.checked;};
@@ -250,7 +277,7 @@ async function settings(tab) {
     if (m==='wisp' && previous!=='wisp') ip.control.value='192.168.2.1';
     if (previous==='wisp' && m!=='wisp') ip.control.value='192.168.1.220';
     previous=m;
-    reuseLabel.hidden=!(m==='wisp' && ['wds','wisp'].includes(saved) && savedSta?.ssid);
+    reuseLabel.hidden=!(m==='wisp' && savedSta?.ssid);
     reuse.checked=!reuseLabel.hidden;
     reuse.onchange();
     if (!wifi.hidden && !reuse.checked && results.length===0 && !scan.disabled) scan.click();
@@ -451,7 +478,7 @@ return baseclass.extend({
         } else {
           const nets = [...new Set([...(await network.getWANNetworks()),...(await network.getWAN6Networks())])];
           if (current !== revision) return;
-          await uci.load(['mrsetup','network','wireless','dhcp','firewall']);
+          await loadConfigs(['mrsetup','network','wireless','dhcp','firewall']);
           if (current!==revision) return;
           const mode=uci.get('mrsetup','main','mode');
           const test=node('p','Test z routera sprawdza adres IP i rozwiązywanie nazw.');

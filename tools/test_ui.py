@@ -8,6 +8,9 @@ base=Path('overlay/luci/www/luci-static/resources')
 src=(base/'mrpanel.js').read_text()
 menu=json.loads(Path('overlay/luci/usr/share/luci/menu.d/mr6400.json').read_text())
 assert 'admin/status/mrddns' not in menu
+acl=json.loads(Path('overlay/luci/usr/share/rpcd/acl.d/luci-mr6400.json').read_text())
+for access in ['read','write']:
+    assert acl['mr6400-config'][access]['uci']==['mrsetup']
 views={}
 for key in ('easy','mrsetup','mrdns'):
     path=menu['admin/status/'+key]['action']['path']
@@ -18,7 +21,7 @@ const L={env:{requestpath:['admin','status','easy']},toArray:v=>v?[v]:[],url:(..
 const reviewed=[];
 const uci={load:async()=>{},get:()=>null,sections:()=>[],changes:async()=>({}),save:async()=>reviewed.push('save')};
 const ui={changes:{init:async()=>{},displayChanges:()=>reviewed.push('review')}};
-const mrsetup={mode:(mode,apn)=>reviewed.push(mode,apn),dns:provider=>reviewed.push(provider)};
+const mrsetup={station:()=>null,mode:(mode,apn)=>reviewed.push(mode,apn),dns:provider=>reviewed.push(provider)};
 const net={isUp:()=>true,getProtocol:()=>'qmi',getName:()=>'lte',getL3Device:()=>null,getIPAddr:()=>'10.0.0.1',getUptime:()=>120};
 const sent=[];
 const radio={isUp:()=>true,getWifiNetworks:async()=>[],getName:()=>'radio0',getScanList:async()=>[
@@ -67,7 +70,7 @@ async function click(title) {
       await click('Przejrzyj zmiany');
     }
     if(tab==='Wi-Fi'){
-      if(!panel.innerText.includes('Radio aktywne'))throw Error('radio');
+      if(!panel.innerText.includes('Interfejsy Wi-Fi') || !panel.innerText.includes('Radio aktywne'))throw Error('radio');
       const original=radio.getScanList;
       let attempts=0;
       radio.getScanList=async()=>++attempts===1?[]:original();

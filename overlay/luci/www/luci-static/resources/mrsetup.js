@@ -25,6 +25,12 @@ const isBridge = m=>['ap','wds'].includes(m);
 const isWireless = m=>['wds','wisp'].includes(m);
 const noWan = m=>isBridge(m) || m==='sim' || m==='wisp';
 const changesLan = m=>isBridge(m) || m==='wisp';
+function station() {
+  const all=uci.sections('wireless','wifi-iface').filter(s=>s.mode==='sta' && s.device==='radio0');
+  const enabled=all.filter(s=>s.disabled!=='1');
+  return enabled.length===1 ? enabled[0] : all.length===1 ? all[0] :
+    enabled.length===0 ? all.find(s=>s['.name']==='mr_uplink') : null;
+}
 function checkLink(mode,opt,lan,zone) {
   const prev=read('mode');
   if (changesLan(mode)) {
@@ -40,16 +46,17 @@ function checkLink(mode,opt,lan,zone) {
   const {bss,key}=opt;
   const radio=uci.get('wireless','radio0');
   if (!radio || radio.band!=='2g' || radio.disabled==='1' ||
-      uci.sections('wireless','wifi-iface').some(s=>s.mode==='sta' && s['.name']!=='mr_uplink') ||
+      uci.sections('wireless','wifi-iface').some(s=>s.mode==='sta' && s.disabled!=='1' && s['.name']!=='mr_uplink' &&
+        !(mode==='wisp' && opt.reuse && station()?.['.name']===s['.name'] && !isWireless(prev))) ||
       (!isWireless(prev) && uci.get('wireless','mr_uplink')))
     throw Error('Sprawdź radio0 i istniejące połączenia klienta Wi-Fi.');
   if (mode==='wisp' && (!zone || zone.masq!=='1' || (prev!=='wisp' && uci.get('network','mrwifi'))))
     throw Error('Sprawdź NAT strefy WAN i interfejs mrwifi.');
   if (opt.reuse) {
-    const saved=uci.get('wireless','mr_uplink');
-    if (mode!=='wisp' || !isWireless(prev) || saved?.mode!=='sta' || saved.device!=='radio0' ||
-        saved.encryption!=='psk2' || !saved.ssid || !saved.key)
-      throw Error('Brak profilu WPA2 z kreatora. Wybierz sieć ze skanu.');
+    const saved=station();
+    if (mode!=='wisp' || saved?.mode!=='sta' || saved.device!=='radio0' ||
+        !['psk2','psk2+ccmp','sae','sae-mixed'].includes(saved.encryption) || !saved.ssid || !saved.key)
+      throw Error('Brak zgodnego profilu osobistego WPA2/WPA3. Wybierz sieć ze skanu.');
     return;
   }
   if (!bss?.ssid || !/^([a-f0-9]{2}:){5}[a-f0-9]{2}$/i.test(bss.bssid) ||
@@ -86,6 +93,8 @@ function configureLink(mode,opt,zone) {
     if (zone) write('firewall',zone['.name'],{network:list(zone.network).filter(n=>n!=='mrwifi')});
   }
   if (isWireless(mode)) {
+    const imported=opt.reuse && !isWireless(prev) ? station() : null;
+    if (imported) write('wireless',imported['.name'],{disabled:'1'});
     if (!isWireless(prev)) {
       write('mrsetup','main',{channel:uci.get('wireless','radio0','channel') || 'auto'});
       uci.add('wireless','wifi-iface','mr_uplink');
@@ -93,7 +102,7 @@ function configureLink(mode,opt,zone) {
     write('wireless','radio0',{channel:'auto'});
     write('wireless','mr_uplink',{device:'radio0',mode:'sta',network:mode==='wds'?'lan':'mrwifi',
       wds:mode==='wds'?'1':null,disabled:'0',
-      ...(opt.reuse?{}:{ssid:opt.bss.ssid,bssid:opt.lock?opt.bss.bssid:null,encryption:'psk2',key:opt.key})});
+      ...(imported?{ssid:imported.ssid,key:imported.key,encryption:imported.encryption,ieee80211w:imported.ieee80211w}:opt.reuse?{}:{ssid:opt.bss.ssid,bssid:opt.lock?opt.bss.bssid:null,encryption:'psk2',key:opt.key})});
   } else if (isWireless(prev)) {
     uci.remove('wireless','mr_uplink');
     write('wireless','radio0',{channel:read('channel') || 'auto'});
@@ -108,16 +117,17 @@ function configureLink(mode,opt,zone) {
 }
 
 return baseclass.extend({
+  station,
   recover(action) {
     const radio=uci.get('wireless','radio0');
-    const sta=uci.get('wireless','mr_uplink');
+    const sta=station();
     if (radio?.band!=='2g' || !['enable','auto','pause','resume'].includes(action))
       throw Error('Sprawdź konfigurację radia 2,4 GHz.');
     if (action!=='enable') {
-      if (!isWireless(read('mode')) || sta?.mode!=='sta' || sta.device!=='radio0')
-        throw Error('Brak połączenia utworzonego przez Setup.');
-      write('wireless','mr_uplink',{disabled:action==='pause'?'1':'0'});
-      if (action==='auto') write('wireless','mr_uplink',{bssid:null});
+      if (sta?.mode!=='sta' || sta.device!=='radio0')
+        throw Error('Wybierz jednego klienta w Network → Wireless.');
+      write('wireless',sta['.name'],{disabled:action==='pause'?'1':'0'});
+      if (action==='auto') write('wireless',sta['.name'],{bssid:null});
       write('wireless','radio0',{channel:'auto'});
     }
     write('wireless','radio0',{disabled:'0'});

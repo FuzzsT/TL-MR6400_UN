@@ -51,6 +51,8 @@ jobs:
           node --check overlay/luci/www/luci-static/resources/view/status/easy.js
           node tools/test_setup.js
           python3 tools/test_panel.py
+          sh -n overlay/luci/etc/init.d/mr6400-reconnect
+          python3 tools/test_reconnect.py
           python3 tools/test_rpc.py
           python3 tools/test_modem.py
           python3 tools/test_verify.py
@@ -101,14 +103,14 @@ jobs:
           cp -a overlay/common/. staging/
           packages=''
           if [ "$VARIANT" != lowram-headless ]; then
-            packages='luci-light luci-proto-qmi uhttpd rpcd luci-app-ddns ddns-scripts-noip ca-bundle mwan3 luci-app-mwan3'
+            packages='luci-light luci-proto-qmi uhttpd rpcd luci-app-ddns ddns-scripts-noip ca-bundle mwan3 luci-app-mwan3 wpa-cli'
             mkdir -p staging/etc/uci-defaults
             cp overlay/gui/95-mr6400-gui staging/etc/uci-defaults/
             mkdir -p staging/www
             cp overlay/gui/www/index.html staging/www/index.html
             grep -F '/cgi-bin/luci/' staging/www/index.html
             cp -a overlay/luci/. staging/
-            chmod 755 staging/usr/libexec/rpcd/mr6400
+            chmod 755 staging/usr/libexec/rpcd/mr6400 staging/etc/init.d/mr6400-reconnect
             if [ "$VARIANT" = luci-lite ]; then packages="$packages luci-i18n-base-pl luci-i18n-ddns-pl"; fi
           fi
           chmod 755 staging/usr/sbin/* staging/etc/uci-defaults/*

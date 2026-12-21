@@ -35,9 +35,23 @@
     "write": {
       "ubus": {
         "mr6400": [
-          "send"
+          "send",
+          "reconnect"
         ]
       }
+    }
+  },
+  "mr6400-config": {
+    "description": "MR6400 setup state",
+    "read": {
+      "uci": [
+        "mrsetup"
+      ]
+    },
+    "write": {
+      "uci": [
+        "mrsetup"
+      ]
     }
   }
 }
