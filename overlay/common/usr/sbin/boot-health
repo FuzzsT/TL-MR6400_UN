@@ -1,0 +1,20 @@
+#!/bin/sh
+# On-demand diagnostics; no configuration changes or private modem data.
+printf '=== Boot Health ===\n'
+awk '{print "uptime_seconds=" $1}' /proc/uptime
+awk '/^(MemTotal|MemFree|MemAvailable):/ {print}' /proc/meminfo
+for svc in uhttpd rpcd network firewall dropbear; do
+    if [ ! -x "/etc/init.d/$svc" ]; then
+        state=not_installed
+    elif /etc/init.d/$svc running >/dev/null 2>&1; then
+        state=running
+    else
+        state=not_running
+    fi
+    printf '%s=%s\n' "$svc" "$state"
+done
+for iface in /sys/class/net/*; do
+    [ -r "$iface/operstate" ] || continue
+    printf '%s=' "${iface##*/}"
+    cat "$iface/operstate"
+done
