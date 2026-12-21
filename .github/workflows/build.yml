@@ -39,7 +39,7 @@ jobs:
       - name: Static validation and regression tests
         run: |
           set -euo pipefail
-          for script in overlay/common/usr/sbin/* overlay/common/etc/uci-defaults/* overlay/gui/*; do sh -n "$script"; done
+          for script in overlay/common/usr/sbin/* overlay/common/etc/uci-defaults/* overlay/gui/95-mr6400-gui; do sh -n "$script"; done
           node --check overlay/luci/www/luci-static/resources/view/status/mr6400.js
           python3 -m json.tool overlay/luci/usr/share/luci/menu.d/mr6400.json >/dev/null
           python3 -m json.tool overlay/luci/usr/share/rpcd/acl.d/luci-mr6400.json >/dev/null
@@ -87,6 +87,9 @@ jobs:
             packages='luci-light luci-proto-qmi uhttpd rpcd'
             mkdir -p staging/etc/uci-defaults
             cp overlay/gui/95-mr6400-gui staging/etc/uci-defaults/
+            mkdir -p staging/www
+            cp overlay/gui/www/index.html staging/www/index.html
+            grep -F '/cgi-bin/luci/' staging/www/index.html
           fi
           if [ "$VARIANT" = luci-lite ]; then
             cp -a overlay/luci/. staging/
