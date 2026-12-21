@@ -31,7 +31,9 @@ function checkLink(mode,opt,lan,zone) {
     if (!validHost(opt.ip) || !validHost(opt.gateway) || opt.ip===opt.gateway ||
         (opt.ip.split('.').slice(0,3).join('.')===opt.gateway.split('.').slice(0,3).join('.'))!==isBridge(mode))
       throw Error(isBridge(mode)?'Podaj dwa różne adresy w tej samej sieci /24.':'Dla WISP wybierz inną podsieć /24 niż sieć główna.');
-    if (typeof lan.ipaddr!=='string' || (lan.netmask && lan.netmask!=='255.255.255.0'))
+    const addresses=list(lan.ipaddr);
+    if (addresses.length!==1 || !validHost(String(addresses[0]).replace(/\/24$/,'')) ||
+        (lan.netmask && lan.netmask!=='255.255.255.0'))
       throw Error('Niestandardowa adresacja LAN. Użyj ustawień zaawansowanych.');
   }
   if (!isWireless(mode)) return;
@@ -57,7 +59,10 @@ function configureLink(mode,opt,zone) {
       for (const k of ['ipaddr','netmask','gateway','dns'])
         write('mrsetup','main',{['lan_'+k]:uci.get('network','lan',k) ?? 'absent'});
     }
-    write('network','lan',{ipaddr:opt.ip,netmask:'255.255.255.0',
+    // Snapshot config_generate uses list ipaddr with a CIDR prefix.
+    const original=uci.get('network','lan','ipaddr');
+    const cidr=Array.isArray(original) || String(original).endsWith('/24');
+    write('network','lan',{ipaddr:cidr?[opt.ip+'/24']:opt.ip,netmask:cidr?null:'255.255.255.0',
       gateway:isBridge(mode)?opt.gateway:null,dns:isBridge(mode)?[opt.gateway]:null});
   } else if (changesLan(prev)) {
     for (const k of ['ipaddr','netmask','gateway','dns']) {
