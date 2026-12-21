@@ -69,6 +69,8 @@ def validate(out, fwtool, variant, common, luci, gui):
         if variant != "lowram-headless":
             actual=subprocess.check_output(["unsquashfs","-cat",str(squash),"etc/uci-defaults/95-mr6400-gui"])
             require(actual==(gui/"95-mr6400-gui").read_bytes(),"Missing GUI initialization")
+            landing=subprocess.check_output(["unsquashfs","-cat",str(squash),"www/index.html"])
+            require(landing==(gui/"www/index.html").read_bytes(),"GUI landing page mismatch")
         for folder in ([common,luci] if variant=="luci-lite" else [common]):
             for f in folder.rglob("*"):
                 if not f.is_file(): continue
