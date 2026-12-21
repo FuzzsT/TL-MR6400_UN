@@ -33,7 +33,7 @@ jobs:
       VARIANT: ${{ matrix.variant }}
       PROFILE: tplink_tl-mr6400-v7
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Static validation and regression tests
@@ -50,7 +50,7 @@ jobs:
       - name: Install ImageBuilder host prerequisites
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y build-essential gawk gettext libncurses-dev libssl-dev python3 unzip rsync file zlib1g-dev zstd squashfs-tools
+          sudo apt-get install -y --no-install-recommends build-essential gawk gettext libncurses-dev libssl-dev openssl python3 unzip rsync file zlib1g-dev zstd squashfs-tools
       - name: Download verified official snapshot and confirm device profile
         run: |
           set -euo pipefail
@@ -80,6 +80,8 @@ jobs:
       - name: Build custom V7 image (preserve upstream kernel and drivers)
         run: |
           set -euo pipefail
+          export OPENSSL_CONF=/etc/ssl/openssl.cnf
+          test -r "$OPENSSL_CONF"
           mkdir -p staging
           cp -a overlay/common/. staging/
           packages=''
@@ -115,13 +117,13 @@ jobs:
           sha256sum ./* > SHA256SUMS
           sha256sum -c SHA256SUMS
           cat VALIDATION.json >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: TL-MR6400-V7-${{ matrix.variant }}-EXPERIMENTAL
           path: output/
           if-no-files-found: error
           retention-days: 30
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: TL-MR6400-V7-${{ matrix.variant }}-build-log
