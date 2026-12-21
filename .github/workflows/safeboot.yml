@@ -1,0 +1,50 @@
+name: SafeBoot upstream reference (not hardware validated)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/safeboot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify official device profile and reference images
+        env:
+          BASE: https://downloads.openwrt.org/snapshots/targets/ramips/mt76x8
+        run: |
+          set -euo pipefail
+          mkdir reference
+          cd reference
+          curl -fLSs --retry 3 "$BASE/sha256sums" -o OPENWRT-SHA256SUMS
+          curl -fLSs --retry 3 "$BASE/profiles.json" -o profiles.json
+          awk '$2=="profiles.json" || $2=="*profiles.json"' OPENWRT-SHA256SUMS | sha256sum -c -
+          python3 - <<'PY'
+          import json,re
+          p=json.load(open("profiles.json"))
+          assert p["target"]=="ramips/mt76x8"
+          d=p["profiles"]["tplink_tl-mr6400-v7"]
+          assert "tplink,tl-mr6400-v7" in d["supported_devices"]
+          images=[x for x in d["images"] if x["type"] in ("sysupgrade","tftp-recovery")]
+          assert {x["type"] for x in images}=={"sysupgrade","tftp-recovery"}
+          for x in images:
+              assert re.fullmatch(r"[a-zA-Z0-9._-]+",x["name"])
+              assert re.fullmatch(r"[0-9a-f]{64}",x["sha256"])
+          with open("selected.tsv","w") as f:
+              for x in images: print(x["sha256"],x["name"],sep="\t",file=f)
+          PY
+          while IFS=$'\t' read -r hash name; do
+            curl -fLSs --retry 3 "$BASE/$name" -o "$name"
+            printf '%s  %s\n' "$hash" "$name" | sha256sum -c -
+            awk -v n="$name" '$2==n || $2=="*"n' OPENWRT-SHA256SUMS | sha256sum -c -
+          done < selected.tsv
+          printf '%s\n' 'Official upstream reference; no custom overlay or packages. Hardware boot NOT validated. Do not flash until compatibility and recovery procedure are confirmed.' > WARNING.txt
+          sha256sum ./*.bin > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TL-MR6400-V7-UPSTREAM-REFERENCE-NOT-BOOT-TESTED
+          path: reference/
+          if-no-files-found: error
+          retention-days: 14
