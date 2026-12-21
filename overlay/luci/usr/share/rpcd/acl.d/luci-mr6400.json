@@ -16,5 +16,26 @@
         ]
       }
     }
+  },
+  "mr6400-panel": {
+    "description": "MR6400 connection and SMS mailbox",
+    "read": {
+      "ubus": {
+        "mr6400": [
+          "carrier",
+          "signal",
+          "probe",
+          "inbox",
+          "message"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "mr6400": [
+          "send"
+        ]
+      }
+    }
   }
 }

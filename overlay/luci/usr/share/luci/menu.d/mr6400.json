@@ -11,5 +11,18 @@
         "luci-mr6400-status"
       ]
     }
+  },
+  "admin/status/easy": {
+    "title": "Prosty panel",
+    "order": 5,
+    "action": {
+      "type": "view",
+      "path": "status/easy"
+    },
+    "depends": {
+      "acl": [
+        "mr6400-panel"
+      ]
+    }
   }
 }

@@ -33,7 +33,11 @@ jobs:
       VARIANT: ${{ matrix.variant }}
       PROFILE: tplink_tl-mr6400-v7
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: init.defaultBranch
+          GIT_CONFIG_VALUE_0: main
         with:
           persist-credentials: false
       - name: Static validation and regression tests
@@ -43,6 +47,10 @@ jobs:
           node --check overlay/luci/www/luci-static/resources/view/status/mr6400.js
           python3 -m json.tool overlay/luci/usr/share/luci/menu.d/mr6400.json >/dev/null
           python3 -m json.tool overlay/luci/usr/share/rpcd/acl.d/luci-mr6400.json >/dev/null
+          sh -n overlay/luci/usr/libexec/rpcd/mr6400
+          node --check overlay/luci/www/luci-static/resources/view/status/easy.js
+          python3 tools/test_panel.py
+          python3 tools/test_ui.py
           python3 tools/test_verify.py
           overlay/common/usr/sbin/mr6400-memwatch 1 1 | tee memory-sample.csv
           test "$(wc -l < memory-sample.csv)" -eq 2
@@ -82,19 +90,22 @@ jobs:
           set -euo pipefail
           export OPENSSL_CONF=/etc/ssl/openssl.cnf
           test -r "$OPENSSL_CONF"
+          python3 tools/prepare_builder.py builder
           mkdir -p staging
           cp -a overlay/common/. staging/
           packages=''
           if [ "$VARIANT" != lowram-headless ]; then
-            packages='luci-light luci-proto-qmi uhttpd rpcd'
-            mkdir -p staging/etc/uci-defaults
+            packages='luci-light luci-proto-qmi uhttpd rpcd luci-app-ddns ddns-scripts-noip ca-bundle'
+            python3 tools/prepare_builder.py builder
+          mkdir -p staging/etc/uci-defaults
             cp overlay/gui/95-mr6400-gui staging/etc/uci-defaults/
-            mkdir -p staging/www
+            python3 tools/prepare_builder.py builder
+          mkdir -p staging/www
             cp overlay/gui/www/index.html staging/www/index.html
             grep -F '/cgi-bin/luci/' staging/www/index.html
-          fi
-          if [ "$VARIANT" = luci-lite ]; then
             cp -a overlay/luci/. staging/
+            chmod 755 staging/usr/libexec/rpcd/mr6400
+            if [ "$VARIANT" = luci-lite ]; then packages="$packages luci-i18n-base-pl luci-i18n-ddns-pl"; fi
           fi
           chmod 755 staging/usr/sbin/* staging/etc/uci-defaults/*
           make -C builder info > imagebuilder-info.txt
@@ -110,20 +121,21 @@ jobs:
           fwtool=$(find builder/staging_dir -type f -name fwtool -perm -111 -print -quit)
           test -n "$fwtool"
           python3 tools/verify.py output "$fwtool" "$VARIANT" overlay/common overlay/luci overlay/gui
-          cp intake/profiles.json intake/config.buildinfo intake/feeds.buildinfo intake/sha256sums output/
+          cp intake/profiles.json intake/config.buildinfo intake/feeds.buildinfo output/
+          cp intake/sha256sums output/OPENWRT-SHA256SUMS
           cp docs/INSTALL-PL.md output/
           printf 'variant=%s\nproject_commit=%s\nimagebuilder_sha256=%s\nsource=%s\n' "$VARIANT" "$GITHUB_SHA" "$EXPECTED_SHA" "$BASE" > output/PROVENANCE.txt
           cd output
           sha256sum ./* > SHA256SUMS
           sha256sum -c SHA256SUMS
           cat VALIDATION.json >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: TL-MR6400-V7-${{ matrix.variant }}-EXPERIMENTAL
           path: output/
           if-no-files-found: error
           retention-days: 30
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: TL-MR6400-V7-${{ matrix.variant }}-build-log

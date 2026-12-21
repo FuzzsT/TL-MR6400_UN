@@ -39,8 +39,10 @@ def check_packages(names, variant):
     require(variant in {"lowram-fastboot", "luci-lite", "lowram-headless"}, "Unknown variant")
     require(REQ <= names, "Missing packages: "+str(REQ-names))
     if variant != "lowram-headless":
-        require({"luci-base","luci-proto-qmi","uhttpd","rpcd"} <= names, "Missing GUI dependencies")
+        require({"luci-base","luci-proto-qmi","uhttpd","rpcd","luci-app-ddns","ddns-scripts-noip","ddns-scripts","ca-bundle"} <= names, "Missing GUI dependencies")
         require("luci-app-package-manager" not in names, "Unexpected package UI")
+        if variant == "luci-lite":
+            require({"luci-i18n-base-pl","luci-i18n-ddns-pl"} <= names, "Missing Polish translations")
     else:
         require("luci-base" not in names, "Unexpected LuCI in headless")
 
@@ -66,12 +68,15 @@ def validate(out, fwtool, variant, common, luci, gui):
         (out/"metadata.json").write_text(json.dumps(data,indent=2)+"\n")
         squash=tmp/"root.squashfs"
         squash.write_bytes(root)
+        listing=subprocess.check_output(["unsquashfs","-ll",str(squash)], text=True).splitlines()
+        require(any(line.startswith("c") and line.endswith("/dev/console") for line in listing),"Missing console")
         if variant != "lowram-headless":
+            require(any(line.startswith("-rwx") and line.endswith("/usr/libexec/rpcd/mr6400") for line in listing),"Missing executable RPC backend")
             actual=subprocess.check_output(["unsquashfs","-cat",str(squash),"etc/uci-defaults/95-mr6400-gui"])
             require(actual==(gui/"95-mr6400-gui").read_bytes(),"Missing GUI initialization")
             landing=subprocess.check_output(["unsquashfs","-cat",str(squash),"www/index.html"])
             require(landing==(gui/"www/index.html").read_bytes(),"GUI landing page mismatch")
-        for folder in ([common,luci] if variant=="luci-lite" else [common]):
+        for folder in ([common,luci] if variant!="lowram-headless" else [common]):
             for f in folder.rglob("*"):
                 if not f.is_file(): continue
                 actual=subprocess.check_output(["unsquashfs","-cat",str(squash),f.relative_to(folder).as_posix()])

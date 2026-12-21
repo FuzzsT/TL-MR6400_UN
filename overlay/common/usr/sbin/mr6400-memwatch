@@ -11,8 +11,8 @@ case "$interval" in ''|*[!0-9]*) exit 2;; esac
 printf 'epoch,available_kib,slab_kib,unreclaimable_kib,swapfree_kib,processes\n'
 i=0
 while [ "$i" -lt "$samples" ]; do
-  count=0
-  for proc in /proc/[0-9]*; do [ ! -d "$proc" ] || count=$((count+1)); done
+  set -- /proc/[0-9]*
+  count=$#
   awk -v t="$(date +%s)" -v count="$count" '
     /^MemAvailable:/ {a=$2} /^Slab:/ {s=$2} /^SUnreclaim:/ {u=$2} /^SwapFree:/ {f=$2}
     END {printf "%s,%s,%s,%s,%s,%s\n", t,a,s,u,f,count}' /proc/meminfo

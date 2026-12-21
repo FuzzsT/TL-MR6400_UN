@@ -4,4 +4,23 @@ set -eu
 [ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'tplink,tl-mr6400-v7' ] || exit 0
 /etc/init.d/rpcd enable
 /etc/init.d/uhttpd enable
+
+# Wi-Fi only on a pristine OpenWrt 2.4 GHz AP. Never enable an open network.
+ap=wireless.default_radio0
+[ "$(uci -q get wireless.radio0.band)" = 2g ] || exit 0
+[ "$(uci -q get "$ap.device")" = radio0 ] || exit 0
+[ "$(uci -q get "$ap.network")" = lan ] || exit 0
+[ "$(uci -q get "$ap.mode")" = ap ] || exit 0
+[ "$(uci -q get "$ap.ssid")" = OpenWrt ] || exit 0
+[ "$(uci -q get "$ap.encryption")" = none ] || exit 0
+[ "$(uci -q get "$ap.disabled")" = 1 ] || exit 0
+[ -z "$(uci -q get "$ap.key")" ] || exit 0
+key="$(tr -d "-" < /proc/sys/kernel/random/uuid | cut -c1-24)"
+[ "${#key}" = 24 ] || exit 1
+uci set "$ap.key=$key"
+uci set "$ap.encryption=psk2"
+uci set "$ap.ssid=MR6400-V7"
+uci set "$ap.disabled=0"
+uci set wireless.radio0.disabled=0
+uci commit wireless
 exit 0

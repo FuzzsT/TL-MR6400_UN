@@ -25,3 +25,15 @@ W LuCI Network > Interfaces dodaj QMI Cellular, wybierz rzeczywiście wykryty /d
 - Testy sprzętowe: 24 h i 72 h, ruch LAN/Wi-Fi/LTE, utrata i powrót zasięgu, restart, odłączenie Ethernet, IPv4/IPv6, DHCP, konfiguracja QMI i dostęp do panelu. Porównuj LOWRAM z LuCI-Lite. Zapisz wyniki i logi bez IMSI/IMEI/ICCID/PIN.
 
 Zachowaj standardowe zabezpieczenia firewall/SSH/WWW i ustaw hasło. Wi-Fi 2.4 GHz; nie ma programowej możliwości dodania 5 GHz. Wersja snapshot wymaga pakietów dokładnie z danego builda; nie aktualizuj losowo pojedynczych kmodów.
+
+## Prosty panel i Wi-Fi
+
+Wybierz luci-lite dla polskich tłumaczeń LuCI i DDNS albo lowram-fastboot dla mniejszego obrazu. Oba zawierają prosty panel po polsku. Połącz się przez LAN, wpisz adres routera w przeglądarce i wybierz „Otwórz prosty panel”. Najpierw ustaw hasło administratora. Powrót z LuCI przez Status → Prosty panel. W prawym górnym rogu jest skrót do pełnego OpenWrt.
+
+- Przy standardowej wyłączonej konfiguracji OpenWrt 2,4 GHz instalator GUI uruchamia MR6400-V7 z losowym kluczem WPA2. Odczytaj go przez LAN w Wi-Fi → Sieci i skanowanie → Edytuj → Zabezpieczenia sieci. Zmienione SSID i szyfrowanie pozostają bez zmian. Zachowana konfiguracja identyczna z fabrycznym szablonem OpenWrt też spełni warunki aktywacji.
+- Internet pokazuje stan trasy WAN i liczniki. Opcjonalny test wysyła jeden ping do 1.1.1.1. Brak odpowiedzi nie przesądza o awarii.
+- SIM pokazuje dane sieci, sygnał i liczniki interfejsów QMI. Nie są to dane rozliczeniowe operatora. LTE wymaga właściwego APN i konfiguracji interfejsu. Panel nie próbuje odgadywać PIN.
+- SMS wymaga ustawionego hasła root i obsługi WMS w modemie. Wybierz Kartę SIM lub Modem ponownie, aby sprawdzić nowe wiadomości. Części długich SMS są wyświetlane osobno. Przy wysyłaniu sprawdź podgląd po zamianie polskich liter. Limit wynosi 159 znaków z ograniczonego alfabetu GSM. Koszt zależy od taryfy. Po utracie potwierdzenia nie ponawiaj w ciemno. Dane SMS trafiają do procesu uqmi i mogą być chwilowo widoczne administratorowi systemu.
+- DDNS otwiera konfigurator LuCI. Wybierz no-ip.com, wpisz dane DDNS, włącz HTTPS z weryfikacją certyfikatu, wybierz interfejs i włącz usługę. Sprawdź wynik aktualizacji w LuCI. CGNAT może uniemożliwić połączenia przychodzące. Nie wystawiaj panelu na WAN.
+
+Przed normalnym użyciem sprawdź na V7 skanowanie, odczyt SMS, wysyłkę na własny numer, zachowanie po restarcie i aktualizację DDNS. Wersja headless pomija panel i inicjalizację Wi-Fi.
