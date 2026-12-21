@@ -35,17 +35,21 @@ def inspect(data, offset):
 def digest(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
-def validate(out, fwtool, variant, common, luci):
+def check_packages(names, variant):
+    require(variant in {"lowram-fastboot", "luci-lite", "lowram-headless"}, "Unknown variant")
+    require(REQ <= names, "Missing packages: "+str(REQ-names))
+    if variant != "lowram-headless":
+        require({"luci-base","luci-proto-qmi","uhttpd","rpcd"} <= names, "Missing GUI dependencies")
+        require("luci-app-package-manager" not in names, "Unexpected package UI")
+    else:
+        require("luci-base" not in names, "Unexpected LuCI in headless")
+
+def validate(out, fwtool, variant, common, luci, gui):
     sysimg = next(out.glob("*-"+PROFILE+"-squashfs-sysupgrade.bin"))
     tftp = next(out.glob("*-"+PROFILE+"-squashfs-tftp-recovery.bin"))
     manifest = next(out.glob("*.manifest"))
     names = {line.split()[0] for line in manifest.read_text().splitlines() if line.strip()}
-    require(REQ <= names, "Missing packages: "+str(REQ-names))
-    if variant == "luci-lite":
-        require({"luci-base","luci-proto-qmi","uhttpd"} <= names, "Missing LuCI/QMI")
-        require("luci-app-package-manager" not in names, "Unexpected package UI")
-    else:
-        require("luci-base" not in names, "Unexpected LuCI in LOWRAM")
+    check_packages(names, variant)
     a,b = sysimg.read_bytes(),tftp.read_bytes()
     require(len(a) <= IMAGE_MAX+65536 and len(a) < PARTITION, "Sysupgrade too large")
     require(len(b)==PRE+PARTITION,"Wrong TFTP length")
@@ -62,6 +66,9 @@ def validate(out, fwtool, variant, common, luci):
         (out/"metadata.json").write_text(json.dumps(data,indent=2)+"\n")
         squash=tmp/"root.squashfs"
         squash.write_bytes(root)
+        if variant != "lowram-headless":
+            actual=subprocess.check_output(["unsquashfs","-cat",str(squash),"etc/uci-defaults/95-mr6400-gui"])
+            require(actual==(gui/"95-mr6400-gui").read_bytes(),"Missing GUI initialization")
         for folder in ([common,luci] if variant=="luci-lite" else [common]):
             for f in folder.rglob("*"):
                 if not f.is_file(): continue
@@ -72,4 +79,4 @@ def validate(out, fwtool, variant, common, luci):
     print(json.dumps(report,indent=2))
 
 if __name__=="__main__":
-    validate(pathlib.Path(sys.argv[1]),sys.argv[2],sys.argv[3],pathlib.Path(sys.argv[4]),pathlib.Path(sys.argv[5]))
+    validate(pathlib.Path(sys.argv[1]),sys.argv[2],sys.argv[3],pathlib.Path(sys.argv[4]),pathlib.Path(sys.argv[5]),pathlib.Path(sys.argv[6]))

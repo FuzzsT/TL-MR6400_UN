@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [lowram, luci-lite]
+        variant: [lowram-fastboot, luci-lite, lowram-headless]
     env:
       BASE: https://downloads.openwrt.org/snapshots/targets/ramips/mt76x8
       ARCHIVE: openwrt-imagebuilder-ramips-mt76x8.Linux-x86_64.tar.zst
@@ -39,7 +39,7 @@ jobs:
       - name: Static validation and regression tests
         run: |
           set -euo pipefail
-          for script in overlay/common/usr/sbin/* overlay/common/etc/uci-defaults/*; do sh -n "$script"; done
+          for script in overlay/common/usr/sbin/* overlay/common/etc/uci-defaults/* overlay/gui/*; do sh -n "$script"; done
           node --check overlay/luci/www/luci-static/resources/view/status/mr6400.js
           python3 -m json.tool overlay/luci/usr/share/luci/menu.d/mr6400.json >/dev/null
           python3 -m json.tool overlay/luci/usr/share/rpcd/acl.d/luci-mr6400.json >/dev/null
@@ -83,9 +83,13 @@ jobs:
           mkdir -p staging
           cp -a overlay/common/. staging/
           packages=''
+          if [ "$VARIANT" != lowram-headless ]; then
+            packages='luci-light luci-proto-qmi uhttpd rpcd'
+            mkdir -p staging/etc/uci-defaults
+            cp overlay/gui/95-mr6400-gui staging/etc/uci-defaults/
+          fi
           if [ "$VARIANT" = luci-lite ]; then
             cp -a overlay/luci/. staging/
-            packages='luci-light luci-proto-qmi'
           fi
           chmod 755 staging/usr/sbin/* staging/etc/uci-defaults/*
           make -C builder info > imagebuilder-info.txt
@@ -100,7 +104,7 @@ jobs:
           cp "$dir/"*.manifest output/
           fwtool=$(find builder/staging_dir -type f -name fwtool -perm -111 -print -quit)
           test -n "$fwtool"
-          python3 tools/verify.py output "$fwtool" "$VARIANT" overlay/common overlay/luci
+          python3 tools/verify.py output "$fwtool" "$VARIANT" overlay/common overlay/luci overlay/gui
           cp intake/profiles.json intake/config.buildinfo intake/feeds.buildinfo intake/sha256sums output/
           cp docs/INSTALL-PL.md output/
           printf 'variant=%s\nproject_commit=%s\nimagebuilder_sha256=%s\nsource=%s\n' "$VARIANT" "$GITHUB_SHA" "$EXPECTED_SHA" "$BASE" > output/PROVENANCE.txt

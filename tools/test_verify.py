@@ -1,6 +1,6 @@
 import struct
 import unittest
-from verify import inspect, PARTITION
+from verify import inspect, PARTITION, check_packages, REQ
 
 def image():
     header = bytearray(512)
@@ -20,5 +20,14 @@ class TestHeader(unittest.TestCase):
         with self.assertRaises(ValueError): inspect(b,0)
     def test_truncated(self):
         with self.assertRaises(ValueError): inspect(image()[:-1],0)
+
+class TestPackages(unittest.TestCase):
+    def test_gui_required(self):
+        with self.assertRaises(ValueError): check_packages(REQ, "lowram-fastboot")
+    def test_gui_valid(self):
+        check_packages(REQ | {"luci-base","luci-proto-qmi","uhttpd","rpcd"}, "lowram-fastboot")
+    def test_headless(self):
+        check_packages(REQ, "lowram-headless")
+        with self.assertRaises(ValueError): check_packages(REQ | {"luci-base"}, "lowram-headless")
 
 if __name__=="__main__": unittest.main()
