@@ -51,7 +51,6 @@ jobs:
           node --check overlay/luci/www/luci-static/resources/view/status/easy.js
           python3 tools/test_panel.py
           python3 tools/test_rpc.py
-          dbus-run-session -- python3 tools/test_ui.py
           python3 tools/test_verify.py
           overlay/common/usr/sbin/mr6400-memwatch 1 1 | tee memory-sample.csv
           test "$(wc -l < memory-sample.csv)" -eq 2
@@ -59,7 +58,9 @@ jobs:
       - name: Install ImageBuilder host prerequisites
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends build-essential gawk gettext libncurses-dev libssl-dev openssl python3 unzip rsync file zlib1g-dev zstd squashfs-tools
+          sudo apt-get install -y --no-install-recommends build-essential gawk gettext libncurses-dev libssl-dev openssl python3 unzip rsync file zlib1g-dev zstd squashfs-tools upower
+      - name: Test mobile panel in Chrome with simulated QMI and network
+        run: dbus-run-session -- python3 tools/test_ui.py
       - name: Download verified official snapshot and confirm device profile
         run: |
           set -euo pipefail
