@@ -24,7 +24,7 @@ for query in get-capabilities get-signal-info get-serving-system get-lte-cphy-ca
     if [ "$query" = get-serving-system ]; then
       case "$data" in
         *'"plmn_mcc": 260,'*'"plmn_mnc": 1,'*)
-          printf '%s\n' "$data" | sed 's/"plmn_description": ".*"/"plmn_description": "Plus (Polkomtel, 260-01)"/'
+          printf '%s\n' "$data" | sed -E 's/"plmn_description":[[:space:]]*"([^"\\]|\\.)*"/"plmn_description": "Plus (Polkomtel, 260-01)"/'
           continue;;
       esac
     fi

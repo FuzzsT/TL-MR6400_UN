@@ -52,6 +52,7 @@ jobs:
           node tools/test_setup.js
           python3 tools/test_panel.py
           python3 tools/test_rpc.py
+          python3 tools/test_modem.py
           python3 tools/test_verify.py
           overlay/common/usr/sbin/mr6400-memwatch 1 1 | tee memory-sample.csv
           test "$(wc -l < memory-sample.csv)" -eq 2
