@@ -30,7 +30,7 @@
     "order": 6,
     "action": {
       "type": "view",
-      "path": "status/easy"
+      "path": "status/mrsetup"
     },
     "depends": {
       "acl": [
@@ -43,20 +43,7 @@
     "order": 7,
     "action": {
       "type": "view",
-      "path": "status/easy"
-    },
-    "depends": {
-      "acl": [
-        "mr6400-panel"
-      ]
-    }
-  },
-  "admin/status/mrddns": {
-    "title": "DDNS • No-IP",
-    "order": 8,
-    "action": {
-      "type": "view",
-      "path": "status/easy"
+      "path": "status/mrdns"
     },
     "depends": {
       "acl": [

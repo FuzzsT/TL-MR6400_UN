@@ -40,7 +40,7 @@ Przed normalnym użyciem sprawdź na V7 skanowanie, odczyt SMS, wysyłkę na wł
 
 ## Setup, DNS i dwa łącza
 
-W LuCI otwórz Status → Setup • Tryb pracy, DNS albo DDNS • No-IP. Te same zakładki znajdziesz w prostym panelu. Jeśli przeglądarka nadal pokazuje dawny widok, odśwież stronę przez Ctrl+F5 i sprawdź wersję obrazu. Przed zmianami zrób kopię konfiguracji. Kreator przygotowuje zmiany UCI do przeglądu w LuCI. Wybierz zwykłe „Zapisz i zastosuj” z kontrolą połączenia lub wycofaj zmiany. Nie stosuj bez sprawdzenia.
+W LuCI otwórz Status → Setup • Tryb pracy lub Status → DNS. No-IP jest wyłącznie w Usługi → Dynamic DNS. Jeśli przeglądarka nadal pokazuje dawny widok, odśwież stronę przez Ctrl+F5 i sprawdź wersję obrazu. Przed zmianami zrób kopię konfiguracji. Kreator przygotowuje zmiany UCI do przeglądu w LuCI. Wybierz zwykłe „Zapisz i zastosuj” z kontrolą połączenia lub wycofaj zmiany. Nie stosuj bez sprawdzenia.
 
 - Router używa WAN i wyłącza automatyczny start QMI.
 - AP zachowuje adres LAN i sieć Wi-Fi. Przed przełączeniem ustaw wolny adres LAN w podsieci głównego routera poza jego pulą DHCP. Połącz LAN z LAN po wyłączeniu serwera DHCP. Port WAN pozostaje oddzielny. Powrót do routera przywraca ustawienia DHCP i RA zapamiętane przez kreator.
@@ -66,3 +66,9 @@ Podłącz komputer kablem do LAN. Otwórz aktualny adres zarządzania, następni
 3. Dla interfejsów utworzonych ręcznie użyj „Sieci i skanowanie” w LuCI. Nie wyłączaj lokalnego AP podczas diagnozowania klienta.
 
 Nowe profile szukają sieci po SSID na automatycznym kanale. W przypadku wielu punktów o tej samej nazwie można wybrać blokadę konkretnego BSSID.
+
+## Zapisane Wi-Fi łączy się, lecz klienci nie mają internetu
+
+W Prostym panelu sprawdź „Połączenie urządzeń” i uruchom „Sprawdź internet”. Wyniki dotyczą samego MR6400. Na komputerze sprawdź też adres, bramę i DNS poleceniem ipconfig /all.
+
+Jeśli WDS nie przepuszcza ruchu, połącz komputer kablem z LAN MR6400, odłącz ewentualny kabel między routerami i wybierz Setup → Router • internet z Wi-Fi (WISP). Przy profilu utworzonym przez kreator zaznaczone będzie użycie zapisanej sieci. Dla głównego routera 192.168.1.1/24 możesz użyć 192.168.2.1/24 na MR6400. WISP uruchamia własny DHCP i NAT. Wybierz zwykłe Zapisz i zastosuj, odnów połączenie komputera i potwierdź zmianę pod nowym adresem. Sprawdź dzierżawę mrwifi i bramę. Jeżeli potrzebujesz jednej podsieci bez WDS, użyj AP LAN do LAN.

@@ -1,9 +1,18 @@
 """Run a mobile-width smoke test with fake network and RPC responses."""
+import json
 import subprocess
 import tempfile
 from pathlib import Path
 
-src=Path("overlay/luci/www/luci-static/resources/view/status/easy.js").read_text()
+base=Path('overlay/luci/www/luci-static/resources')
+src=(base/'mrpanel.js').read_text()
+menu=json.loads(Path('overlay/luci/usr/share/luci/menu.d/mr6400.json').read_text())
+assert 'admin/status/mrddns' not in menu
+views={}
+for key in ('easy','mrsetup','mrdns'):
+    path=menu['admin/status/'+key]['action']['path']
+    assert path=='status/'+key
+    views[key]=(base/'view'/(path+'.js')).read_text()
 html="""<!doctype html><meta charset="utf-8"><body style="width:340px"><script>
 const L={env:{requestpath:['admin','status','easy']},toArray:v=>v?[v]:[],url:(...args)=>'/cgi-bin/luci/'+args.join('/')};
 const reviewed=[];
@@ -21,17 +30,29 @@ const rpc={declare:({method})=>async(...args)=>{
  if(method==='send'){sent.push(args);return {ok:true}}
   return {data:JSON.stringify(({inbox:[4],message:{sender:'+48123456789',text:'<img src=x>'},carrier:{registration:'registered',plmn_mcc:260,plmn_mnc:1,plmn_description:'Pv}'},signal:{rsrp:-88,snr:11.800000000000001}})[method])}
 }};
-const panel=(function(view,network,rpc){
+const mrpanel=(function(baseclass,network,rpc){
 """+src+"""
-})({extend:x=>x},network,rpc).render();
-document.body.append(panel);
+})({extend:x=>x},network,rpc);
+const views="""+json.dumps(views)+""";
+let panel;
+async function openPage(name){
+  panel=new Function('view','mrpanel',views[name])({extend:x=>x},mrpanel).render();
+  document.body.replaceChildren(panel);
+  for(let i=0;i<20;i++)await Promise.resolve();
+  if(panel.innerText.includes('No-IP'))throw Error('duplicate DDNS');
+}
 async function click(title) {
   await Array.from(panel.querySelectorAll('button')).find(b=>b.textContent===title).onclick();
   if(panel.scrollWidth>panel.clientWidth) throw Error(title);
 }
 (async()=>{
-  for(const [tab,value] of Object.entries({'Internet':'Aktywna','Setup':'Jak ma działać router?','DNS':'Serwery DNS','Wi-Fi':'Sieci i skanowanie','DDNS':'No-IP','SIM':'-88 dBm','SMS':'SMS #4'})){
-    await click(tab);
+  for(const [tab,value] of Object.entries({'Internet':'Aktywna','Setup':'Jak ma działać router?','DNS':'Serwery DNS','Wi-Fi':'Sieci i skanowanie','SIM':'-88 dBm','SMS':'SMS #4'})){
+    if(tab==='Setup')await openPage('mrsetup');
+    else if(tab==='DNS')await openPage('mrdns');
+    else {
+      if(tab==='Internet' || tab==='Wi-Fi')await openPage('easy');
+      await click(tab);
+    }
     if(tab==='Setup'){
       const mode=panel.querySelector('select');
       mode.value='wds'; mode.onchange();

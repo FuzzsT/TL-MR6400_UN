@@ -45,6 +45,13 @@ function checkLink(mode,opt,lan,zone) {
     throw Error('Sprawdź radio0 i istniejące połączenia klienta Wi-Fi.');
   if (mode==='wisp' && (!zone || zone.masq!=='1' || (prev!=='wisp' && uci.get('network','mrwifi'))))
     throw Error('Sprawdź NAT strefy WAN i interfejs mrwifi.');
+  if (opt.reuse) {
+    const saved=uci.get('wireless','mr_uplink');
+    if (mode!=='wisp' || !isWireless(prev) || saved?.mode!=='sta' || saved.device!=='radio0' ||
+        saved.encryption!=='psk2' || !saved.ssid || !saved.key)
+      throw Error('Brak profilu WPA2 z kreatora. Wybierz sieć ze skanu.');
+    return;
+  }
   if (!bss?.ssid || !/^([a-f0-9]{2}:){5}[a-f0-9]{2}$/i.test(bss.bssid) ||
       !Number.isInteger(+bss.channel) || +bss.channel<1 || +bss.channel>13 ||
       !bss.encryption?.wpa?.includes(2) || !bss.encryption.authentication?.includes('psk'))
@@ -71,8 +78,8 @@ function configureLink(mode,opt,zone) {
     }
   }
   if (mode==='wisp') {
-    if (prev!=='wisp') uci.add('network','interface','mrwifi');
-    write('network','mrwifi',{proto:'dhcp',auto:'1',peerdns:'1'});
+    if (!uci.get('network','mrwifi')) uci.add('network','interface','mrwifi');
+    write('network','mrwifi',{proto:'dhcp',auto:'1',peerdns:'1',defaultroute:'1',metric:'10',disabled:null});
     write('firewall',zone['.name'],{mtu_fix:'1',network:[...new Set([...list(zone.network),'mrwifi'])]});
   } else if (prev==='wisp') {
     uci.remove('network','mrwifi');
@@ -85,7 +92,8 @@ function configureLink(mode,opt,zone) {
     }
     write('wireless','radio0',{channel:'auto'});
     write('wireless','mr_uplink',{device:'radio0',mode:'sta',network:mode==='wds'?'lan':'mrwifi',
-      wds:mode==='wds'?'1':null,ssid:opt.bss.ssid,bssid:opt.lock?opt.bss.bssid:null,encryption:'psk2',key:opt.key,disabled:'0'});
+      wds:mode==='wds'?'1':null,disabled:'0',
+      ...(opt.reuse?{}:{ssid:opt.bss.ssid,bssid:opt.lock?opt.bss.bssid:null,encryption:'psk2',key:opt.key})});
   } else if (isWireless(prev)) {
     uci.remove('wireless','mr_uplink');
     write('wireless','radio0',{channel:read('channel') || 'auto'});
@@ -148,6 +156,8 @@ return baseclass.extend({
     for (const [type,names] of Object.entries(allowed))
       if (uci.sections('mwan3',type).some(s=>!read('sim') || !names.includes(s['.name'])))
         throw Error('Własna konfiguracja mwan3. Użyj zaawansowanego panelu MultiWAN.');
+    if (mode==='wisp' && (sim==='mrwifi' || zones.some(z=>z.name!=='wan' && list(z.network).includes('mrwifi'))))
+      throw Error('Interfejs mrwifi jest już używany poza strefą WAN.');
     checkLink(mode,opt,lan,zone);
     configureLink(mode,opt,zone);
     if (useSim) {
@@ -186,6 +196,7 @@ return baseclass.extend({
         write('dhcp','lan',{[k]:value==='absent'?null:value});
       }
     }
+    if (mode==='wisp') write('dhcp','lan',{ignore:'0'});
     write('mrsetup','main',{mode});
   }
 });
