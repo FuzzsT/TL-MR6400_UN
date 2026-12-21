@@ -4,6 +4,14 @@ src=pathlib.Path('overlay/luci/usr/libexec/rpcd/mr6400').read_text()
 with tempfile.TemporaryDirectory() as tmp:
  src=src.replace('/tmp/mr6400-modem-query.lock',tmp+'/lock').replace('/dev/cdc-wdm[0-9]*','/dev/null').replace('/etc/shadow',tmp+'/shadow')
  src=src.replace('. /usr/share/libubox/jshn.sh','''
+ timeout(){
+   echo 'Server: 127.0.0.1'
+   echo 'Address: 127.0.0.1:53'
+   if [ "$5" = 1.1.1.1 ]; then
+     echo 'Name: example.org'
+     echo 'Address: 192.0.2.1'
+   fi
+ }
  json_load(){ :; }
  json_get_vars(){ :; }
  json_init(){ :; }
@@ -17,6 +25,8 @@ with tempfile.TemporaryDirectory() as tmp:
  def run(method,**kw):
   result=subprocess.run(['sh','-c',src,'mr6400','call',method],input='{}',text=True,env={'log':str(log),**kw},capture_output=True,check=True)
   return result.stdout.strip()
+ assert run('dnsLocal')=='{"ok":false}'
+ assert run('dnsPublic')=='{"ok":true}'
  assert run('inbox',store='sim')=='error=password'
  shadow.write_text('root:$hash:0:0:')
  assert run('message',store='me',id='3;ls')=='error=invalid'

@@ -2,7 +2,7 @@
 # rpcd exec plugin. Methods are authorised separately by rpcd.
 export LC_ALL=C
 if [ "$1" = list ]; then
-    echo '{"signal":{},"carrier":{},"inbox":{"store":""},"message":{"store":"","id":""},"send":{"number":"","body":""},"probe":{}}'
+    echo '{"signal":{},"carrier":{},"inbox":{"store":""},"message":{"store":"","id":""},"send":{"number":"","body":""},"probe":{},"dnsLocal":{},"dnsPublic":{}}'
     exit 0
 fi
 [ "$1" = call ] || exit 1
@@ -30,6 +30,16 @@ case "$2" in
         grep -q '^root:[^!:*][^:]*:' /etc/shadow || fail password;;
 esac
 case "$2" in
+    dnsLocal|dnsPublic)
+        server=127.0.0.1
+        [ "$2" != dnsPublic ] || server=1.1.1.1
+        if timeout 3 nslookup -type=A example.org "$server" 2>/dev/null |
+            awk '/^Name:/ {answer=1} answer && /^Address( [0-9]+)?:/ && /[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+/ {ok=1} END {exit !ok}'; then
+            echo '{"ok":true}'
+        else
+            echo '{"ok":false}'
+        fi
+        exit 0;;
     probe)
         if ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1; then
             echo '{"ok":true}'

@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const src = fs.readFileSync('overlay/luci/www/luci-static/resources/mrsetup.js','utf8');
 let db;
 function reset(){
- db={network:{lan:{proto:'static',ipaddr:'192.168.1.1'},wan:{proto:'dhcp'},wan6:{proto:'dhcpv6'}},
+ db={wireless:{radio0:{band:'2g',channel:'auto'}},network:{lan:{proto:'static',ipaddr:'192.168.1.1'},wan:{proto:'dhcp'},wan6:{proto:'dhcpv6'}},
  dhcp:{lan:{ra:'server',dhcpv6:'server'},dns:{'.type':'dnsmasq'}},
  firewall:{zone:{'.type':'zone',name:'wan',network:['wan','wan6'],masq:'1'}},
  mwan3:{globals:{}},mrsetup:{main:{}}};
@@ -28,12 +28,12 @@ setup.mode('balance','internet');
 assert.equal(db.mwan3.mr_sim.metric,'1');
 assert.equal(db.mwan3.mr_wan.weight,'3');
 assert.equal(db.firewall.zone.network.length,3);
-setup.mode('ap','');
+setup.mode('ap','',bridge());
 assert.equal(db.dhcp.lan.ignore,'1');
 assert.equal(db.dhcp.lan.ra,'disabled');
 assert.equal(db.network.wan.auto,'0');
 assert.equal(db.network.lte.auto,'0');
-assert.equal(db.network.lan.ipaddr,'192.168.1.1');
+assert.equal(db.network.lan.ipaddr,'192.168.1.220');
 setup.mode('router','');
 assert.equal(db.dhcp.lan.ra,'server');
 assert.equal(db.dhcp.lan.ignore,undefined);
@@ -52,3 +52,34 @@ db.dhcp.dns.server=['/home/10.0.0.1'];
 assert.throws(()=>setup.dns('cloudflare'));
 assert.deepEqual(db.dhcp.dns.server,['/home/10.0.0.1']);
 console.log('Setup and DNS OK');
+function bridge(){
+ return {ip:'192.168.1.220',gateway:'192.168.1.1',key:'testpass123',
+   bss:{ssid:'Home',bssid:'02:01:02:03:04:05',channel:6,encryption:{wpa:[2],authentication:['psk']}}};
+}
+reset();
+setup.mode('sim','internet');
+assert.equal(db.network.lte.auto,'1');
+assert.equal(db.network.wan.auto,'0');
+assert.equal(db.network.wan6.auto,'0');
+assert.equal(db.firewall.zone.mtu_fix,'1');
+assert.throws(()=>setup.mode('wds','',{...bridge(),key:'x'}));
+assert.throws(()=>setup.mode('ap','',{...bridge(),ip:'192.168.2.220'}));
+assert.throws(()=>setup.mode('ap','',{...bridge(),ip:'192.168.1.1'}));
+setup.mode('wds','',bridge());
+assert.equal(db.network.lan.ipaddr,'192.168.1.220');
+assert.deepEqual(db.network.lan.dns,['192.168.1.1']);
+assert.equal(db.wireless.mr_uplink.wds,'1');
+assert.equal(db.wireless.mr_uplink.network,'lan');
+assert.equal(db.wireless.radio0.channel,'6');
+setup.mode('wisp','',{...bridge(),ip:'192.168.2.1'});
+assert.equal(db.wireless.mr_uplink.network,'mrwifi');
+assert.equal(db.network.mrwifi.proto,'dhcp');
+assert.equal(db.network.lan.ipaddr,'192.168.2.1');
+assert.equal(db.dhcp.lan.ignore,undefined);
+setup.mode('router','');
+assert.equal(db.wireless.mr_uplink,undefined);
+assert.equal(db.wireless.radio0.channel,'auto');
+assert.equal(db.network.mrwifi,undefined);
+assert.equal(db.network.wan6.auto,undefined);
+assert.equal(db.network.lan.gateway,undefined);
+console.log('SIM, WDS, WISP and restore OK');

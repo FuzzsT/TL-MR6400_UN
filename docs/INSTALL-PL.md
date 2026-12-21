@@ -47,3 +47,12 @@ W LuCI otwórz Status → Setup • Tryb pracy, DNS albo DDNS • No-IP. Te same
 - Awaryjna SIM używa mwan3 dla IPv4. Przy standardowej konfiguracji WAN kreator ustawia metryki tras 10 i 20, włącza QMI w strefie WAN i tworzy regułę preferującą kabel. Wpisz właściwy APN. PIN ustaw wcześniej w LuCI. Utrata połączenia może przerwać trwające sesje.
 - Pomocnicza SIM rozdziela nowe połączenia IPv4 między WAN i LTE z wagami 3 i 1. Nie sumuje przepustowości jednego pobierania. Oba tryby testują dostęp do 1.1.1.1 i 9.9.9.9. Mogą naliczać opłaty za transmisję. Sprawdź status mwan3, odłącz i ponownie podłącz kabel WAN. IPv6 pozostaje poza polityką przełączania.
 - DNS zmienia przekazywanie zapytań w dnsmasq. Własne reguły wymagają edycji w LuCI. DDNS służy do aktualizacji nazwy hosta, np. No-IP.
+
+## Połączenie z głównym routerem i diagnostyka DNS
+
+W Setup można też wybrać router z samą SIM, AP przez Wi-Fi WDS oraz WISP. Po wybraniu WDS lub WISP uruchamia się skan 2,4 GHz. Wybierz sieć WPA2-Personal, sprawdź BSSID i podaj hasło. Skan może na moment przerwać transmisję. Zachowaj kabel LAN do konfiguracji. Nie podłączaj jednocześnie mostu WDS i łącza LAN do głównego routera.
+
+- Jedna podsieć przez kabel lub WDS. Przykład dla maski /24 to brama 192.168.1.1 i MR6400 pod 192.168.1.220. Najpierw sprawdź, czy adres jest wolny, i wyłącz go z puli DHCP głównego routera. Adres wpiszesz w kreatorze. Po zmianie otwórz nowy adres, potwierdź zmianę w LuCI i odnów dzierżawę DHCP. DHCP klientów i DNS pochodzą z głównego routera. WDS wymaga współpracy obu urządzeń w trybie czteroadresowym. AP i klient współdzielą kanał, więc kabel zwykle da lepszą przepustowość.
+- WISP nie wymaga WDS. MR6400 pobiera adres z Wi-Fi głównego routera i routuje ruch z osobnej sieci, np. 192.168.2.1/24. Przejście z AP lub WISP do zwykłego routera przywraca poprzednią adresację LAN. Odłącz uplink LAN przed ponownym włączeniem serwera DHCP.
+- Tryb SIM wyłącza autostart WAN i WAN6. W trybach z SIM i WISP kreator włącza dostosowanie MSS dla TCP w strefie WAN. Nie wymusza stałej wartości MTU.
+- W zakładce DNS przycisk „Sprawdź DNS” wykonuje dwa zapytania o example.org, lokalnie i do 1.1.1.1. Jeśli działa tylko drugi test, sprawdź konfigurację dnsmasq i wybierz ręczny serwer DNS. Jeśli nie działa żaden, sprawdź bramę, aktywną trasę WAN i łączność IP. Test nie mierzy szybkości ani nie wyklucza problemu z DNS w systemie klienta.

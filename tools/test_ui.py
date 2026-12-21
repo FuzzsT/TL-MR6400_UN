@@ -12,9 +12,13 @@ const ui={changes:{init:async()=>{},displayChanges:()=>reviewed.push('review')}}
 const mrsetup={mode:(mode,apn)=>reviewed.push(mode,apn),dns:provider=>reviewed.push(provider)};
 const net={isUp:()=>true,getProtocol:()=>'qmi',getName:()=>'lte',getL3Device:()=>null,getIPAddr:()=>'10.0.0.1',getUptime:()=>120};
 const sent=[];
-const network={flushCache:()=>{},getWANNetworks:()=>[net],getWAN6Networks:()=>[],getNetworks:()=>[net]};
+const radio={getName:()=>'radio0',getScanList:async()=>[
+  {ssid:'TestNet',channel:6,signal:-63,bssid:'00:11:22:33:44:55',encryption:{wpa:[2],authentication:['psk']}},
+  {ssid:'Open',signal:-79,channel:1,bssid:'00:11:22:33:44:56',encryption:{}}]};
+const network={getWifiDevices:async()=>[radio],flushCache:()=>{},getWANNetworks:()=>[net],getWAN6Networks:()=>[],getNetworks:()=>[net]};
 const rpc={declare:({method})=>async(...args)=>{
-  if(method==='send'){sent.push(args);return {ok:true}}
+  if(method.startsWith('dns'))return {ok:method==='dnsPublic'};
+ if(method==='send'){sent.push(args);return {ok:true}}
   return {data:JSON.stringify(({inbox:[4],message:{sender:'+48123456789',text:'<img src=x>'},carrier:{registration:'registered',plmn_mcc:260,plmn_mnc:1,plmn_description:'Pv}'},signal:{rsrp:-88,snr:11.800000000000001}})[method])}
 }};
 const panel=(function(view,network,rpc){
@@ -29,6 +33,12 @@ async function click(title) {
   for(const [tab,value] of Object.entries({'Internet':'Aktywna','Setup':'Jak ma działać router?','DNS':'Serwery DNS','Wi-Fi':'Sieci i skanowanie','DDNS':'No-IP','SIM':'-88 dBm','SMS':'SMS #4'})){
     await click(tab);
     if(tab==='Setup'){
+      const mode=panel.querySelector('select');
+      mode.value='wds'; mode.onchange();
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+      const found=panel.querySelectorAll('select')[1];
+      if(!found.options[1]?.text.includes('TestNet') || !found.options[2]?.disabled)throw Error('scan');
+      if(!panel.innerText.includes('WDS'))throw Error('bridge');
       const select=panel.querySelector('select');
       select.value='backup'; select.onchange();
       if(panel.querySelector('label').hidden)throw Error('APN');
@@ -36,6 +46,8 @@ async function click(title) {
       await click('Przejrzyj zmiany');
     }
     if(tab==='DNS'){
+      await click('Sprawdź DNS');
+      if(!panel.innerText.includes('Wybierz Cloudflare'))throw Error('DNS comparison');
       const select=panel.querySelector('select');
       select.value='quad9'; select.onchange();
       await click('Przejrzyj zmiany');

@@ -8,7 +8,7 @@
 
 const methods = {};
 for (const [method, params] of Object.entries({
-  carrier: [], signal: [], probe: [], inbox: ['store'], message: ['store','id'], send: ['number','body']
+  carrier: [], signal: [], probe: [], dnsLocal: [], dnsPublic: [], inbox: ['store'], message: ['store','id'], send: ['number','body']
 })) methods[method] = rpc.declare({ object: 'mr6400', method, params, reject: true });
 
 async function request(method, ...args) {
@@ -85,16 +85,19 @@ function carrierLabel(c) {
 
 async function settings(tab) {
   const dns = tab==='DNS';
-  const configs = dns ? ['dhcp','mrsetup'] : ['network','dhcp','firewall','mwan3','mrsetup'];
+  const configs = dns ? ['dhcp','mrsetup'] : ['network','dhcp','firewall','mwan3','mrsetup','wireless'];
   await uci.load(configs);
   const choices = dns ? {
     auto:'Automatycznie od dostawcy',cloudflare:'Cloudflare · 1.1.1.1',quad9:'Quad9 · 9.9.9.9',google:'Google · 8.8.8.8'
   } : {
-    router:'Router • WAN kablowy',ap:'Punkt dostępowy • AP',backup:'Router • awaryjna SIM',balance:'Router • pomocnicza SIM'
+    router:'Router • WAN kablowy',sim:'Router • tylko SIM / LTE',ap:'AP • kabel LAN do LAN',wds:'AP • Wi-Fi WDS, jedna sieć',wisp:'Router • internet z Wi-Fi (WISP)',backup:'Router • awaryjna SIM',balance:'Router • pomocnicza SIM'
   };
   const hints = {
     router:'Włącza WAN i wyłącza automatyczne łączenie QMI. Ustawienia operatora zostają zapisane.',
-    ap:'Pozostawia bieżący adres LAN. Najpierw ustaw wolny adres w sieci głównego routera poza pulą DHCP. Kreator wyłączy serwer DHCP, RA i DHCPv6 oraz automatyczny start WAN i QMI. Po zastosowaniu połącz oba routery portami LAN.',
+    sim:'Internet przez kartę SIM. Wyłącza automatyczny start kablowego WAN i WAN6.',
+    ap:'Połącz urządzenia LAN do LAN dopiero po zmianie adresu i wyłączeniu DHCP. Klienci otrzymają ustawienia od głównego routera. Jeśli chcesz połączyć routery przez Wi-Fi, wybierz AP • Wi-Fi WDS.',
+    wds:'Most WDS wymaga obsługi trybu czteroadresowego po obu stronach. Wybierz sieć głównego routera. Nie łącz równocześnie routerów kablem. DHCP zapewnia główny router. W razie braku WDS użyj kabla lub WISP.',
+    wisp:'Klient Wi-Fi z NAT i własnym DHCP. Wymaga osobnej podsieci LAN. Zasięg i przepustowość zależą od wspólnego kanału radia.',
     backup:'WAN ma priorytet. Po trzech nieudanych testach mwan3 kieruje nowe połączenia IPv4 na LTE. Po powrocie WAN wraca do kabla. Testy zużywają dane SIM.',
     balance:'Nowe połączenia IPv4 są rozdzielane w proporcji około 3 do 1 na korzyść WAN. SIM zużywa dane także przy sprawnym WAN. Pojedynczy transfer nie sumuje prędkości.'
   };
@@ -108,8 +111,49 @@ async function settings(tab) {
   field.append(apn);
   apn.placeholder = 'np. internet';
   if (!dns) apn.value = uci.sections('network','interface').find(s=>s.proto==='qmi')?.apn || '';
+  function input(label,value,type='text') {
+    const field=node('label',label), control=node('input');
+    control.type=type;
+    control.value=value;
+    field.append(control);
+    return {field,control};
+  }
+  const ip=input('Adres tego MR6400 • /24','192.168.1.220');
+  const gateway=input('Adres głównego routera','192.168.1.1');
+  const password=input('Hasło Wi-Fi głównego routera','','password');
+  password.control.autocomplete='new-password';
+  const address=node('div'), wifi=node('div'), found=node('select'), scanStatus=node('p');
+  address.append(ip.field,gateway.field,node('p','To przykładowe adresy. Sprawdź, czy adres jest wolny i poza pulą DHCP. Po zmianie otwórz nowy adres routera i potwierdź ustawienia. Pracuj po kablu LAN.'));
+  found.setAttribute('aria-label','Znalezione sieci');
+  let results=[];
+  const scan=button('Skanuj Wi-Fi',async()=>{
+    results=[];
+    found.replaceChildren(new Option('Wybierz sieć WPA2',''));
+    scanStatus.textContent='Skanowanie 2,4 GHz…';
+    try {
+      const radio=(await network.getWifiDevices()).find(r=>r.getName()==='radio0');
+      if (!radio) throw Error('Nie znaleziono radio0.');
+      results=(await radio.getScanList()).filter(b=>b.ssid).sort((a,b)=>b.signal-a.signal);
+      results.forEach((b,i)=>{
+        const ok=b.encryption?.wpa?.includes(2) && b.encryption.authentication?.includes('psk');
+        const option=new Option(b.ssid+' • '+b.signal+' dBm • kanał '+b.channel+' • '+b.bssid+(ok?'':' • poza WPA2-PSK'),String(i));
+        option.disabled=!ok;
+        found.add(option);
+      });
+      scanStatus.textContent='Znaleziono sieci: '+results.length+'. Skan nie sprawdza obsługi WDS.';
+    } catch(e) { scanStatus.textContent=e.message; }
+  });
+  wifi.append(scan,scanStatus,found,password.field);
+  let previous='';
   select.onchange = () => {
-    field.hidden = !['backup','balance'].includes(select.value);
+    const m=select.value;
+    address.hidden=!['ap','wds','wisp'].includes(m);
+    wifi.hidden=!['wds','wisp'].includes(m);
+    if (m==='wisp' && previous!=='wisp') ip.control.value='192.168.2.1';
+    if (previous==='wisp' && m!=='wisp') ip.control.value='192.168.1.220';
+    previous=m;
+    if (!wifi.hidden && results.length===0 && !scan.disabled) scan.click();
+    field.hidden = !['backup','balance','sim'].includes(select.value);
     hint.textContent = dns ? 'Zmienia przekazywanie zapytań DNS przez dnsmasq dla klientów korzystających z routera. Nie aktualizuje nazwy DDNS.' : hints[select.value] || 'Połącz się przez LAN i wykonaj kopię ustawień przed zmianą trybu.';
   };
   select.onchange();
@@ -118,7 +162,12 @@ async function settings(tab) {
       if (!select.value) throw Error('Najpierw wybierz opcję.');
       if (Object.keys(await uci.changes()).length) throw Error('Najpierw zastosuj lub wycofaj oczekujące zmiany w LuCI.');
       if (dns) mrsetup.dns(select.value);
-      else mrsetup.mode(select.value,apn.value.trim());
+      else {
+        if (!address.hidden && !window.confirm('Zmiana adresu LAN na '+ip.control.value+'. Sprawdź adres i połączenie kablowe. Przejść do podglądu?')) return;
+        mrsetup.mode(select.value,apn.value.trim(),{ip:ip.control.value.trim(),gateway:gateway.control.value.trim(),
+          bss:results[found.value],key:password.control.value});
+        password.control.value='';
+      }
       await uci.save();
       await ui.changes.init();
       status.textContent='Sprawdź listę i wybierz Zapisz i zastosuj lub Wycofaj.';
@@ -132,7 +181,21 @@ async function settings(tab) {
       link('Ustawienia LAN, WAN i PIN SIM ↗','network/network'),node('br'),
       link('Kopia konfiguracji ↗','system/flash'),node('br'),link('Stan MultiWAN ↗','status/mwan3/overview'),
       node('p','Kreator obsługuje jeden modem QMI i standardową strefę WAN. Monitorowanie łączy używa ICMP do 1.1.1.1 i 9.9.9.9.'));
-  return grid(card(dns?'Serwery DNS':'Jak ma działać router?',current,select,hint,field,review,status),detail);
+  if (dns) {
+    const result=node('p');
+    detail.append(node('p','Test porównuje odpowiedzi dla example.org z tego routera i z 1.1.1.1. W trybie AP urządzenia zwykle korzystają z DNS głównego routera.'),
+      button('Sprawdź DNS',async()=>{
+        result.textContent='Sprawdzanie…';
+        try {
+          const local=await request('dnsLocal'), direct=await request('dnsPublic');
+          result.textContent='DNS routera '+(local.ok?'działa':'nie odpowiedział')+' • 1.1.1.1 '+(direct.ok?'działa':'nie odpowiedział')+'. '+
+            (local.ok?'Jeśli problem trwa, sprawdź adres DNS na komputerze i ustawienie bezpiecznego DNS w przeglądarce.':
+              direct.ok?'Wybierz Cloudflare i przejrzyj zmiany. Sprawdź ponownie po zastosowaniu.':
+              'Sprawdź bramę, połączenie z internetem i dostęp do portu 53.');
+        } catch(e) { result.textContent='Nie udało się wykonać testu. '+e.message; }
+      }),result);
+  }
+  return grid(card(dns?'Serwery DNS':'Jak ma działać router?',current,select,hint,field,address,wifi,review,status),detail);
 }
 
 return view.extend({
@@ -155,6 +218,7 @@ return view.extend({
       #mrpanel .mrrow{border-top:1px solid #e3edef;padding:10px 0}
       #mrpanel p{white-space:pre-wrap;margin:10px 0;color:#415c68}
       #mrpanel [hidden]{display:none}
+      #mrpanel select{max-width:100%;min-width:0;height:auto}
       #mrpanel select,#mrpanel input,#mrpanel textarea{display:block;margin:6px 0 12px;width:100%;padding:10px;border:1px solid #9bb7be;border-radius:8px;background:white;color:#123748;box-sizing:border-box}
       #mrpanel label{display:block;color:#123748;float:none;width:auto;text-align:left}
     `);

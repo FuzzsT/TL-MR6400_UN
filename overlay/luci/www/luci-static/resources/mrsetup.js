@@ -16,6 +16,84 @@ function mwan(type,id,values) {
   write('mwan3',id,values);
 }
 
+function validHost(ip) {
+  const parts=String(ip).split('.');
+  return parts.length===4 && parts.every(p=>/^(0|[1-9]\d{0,2})$/.test(p) && +p<=255) &&
+    +parts[0]>0 && +parts[0]<224 && +parts[0]!==127 && +parts[3]>0 && +parts[3]<255;
+}
+const isBridge = m=>['ap','wds'].includes(m);
+const isWireless = m=>['wds','wisp'].includes(m);
+const noWan = m=>isBridge(m) || m==='sim' || m==='wisp';
+const changesLan = m=>isBridge(m) || m==='wisp';
+function checkLink(mode,opt,lan,zone) {
+  const prev=read('mode');
+  if (changesLan(mode)) {
+    if (!validHost(opt.ip) || !validHost(opt.gateway) || opt.ip===opt.gateway ||
+        (opt.ip.split('.').slice(0,3).join('.')===opt.gateway.split('.').slice(0,3).join('.'))!==isBridge(mode))
+      throw Error(isBridge(mode)?'Podaj dwa różne adresy w tej samej sieci /24.':'Dla WISP wybierz inną podsieć /24 niż sieć główna.');
+    if (typeof lan.ipaddr!=='string' || (lan.netmask && lan.netmask!=='255.255.255.0'))
+      throw Error('Niestandardowa adresacja LAN. Użyj ustawień zaawansowanych.');
+  }
+  if (!isWireless(mode)) return;
+  const {bss,key}=opt;
+  const radio=uci.get('wireless','radio0');
+  if (!radio || radio.band!=='2g' || radio.disabled==='1' ||
+      uci.sections('wireless','wifi-iface').some(s=>s.mode==='sta' && s['.name']!=='mr_uplink') ||
+      (!isWireless(prev) && uci.get('wireless','mr_uplink')))
+    throw Error('Sprawdź radio0 i istniejące połączenia klienta Wi-Fi.');
+  if (mode==='wisp' && (!zone || zone.masq!=='1' || (prev!=='wisp' && uci.get('network','mrwifi'))))
+    throw Error('Sprawdź NAT strefy WAN i interfejs mrwifi.');
+  if (!bss?.ssid || !/^([a-f0-9]{2}:){5}[a-f0-9]{2}$/i.test(bss.bssid) ||
+      !Number.isInteger(+bss.channel) || +bss.channel<1 || +bss.channel>13 ||
+      !bss.encryption?.wpa?.includes(2) || !bss.encryption.authentication?.includes('psk'))
+    throw Error('Wybierz sieć WPA2-Personal z listy.');
+  if (typeof key!=='string' || !/^[\x20-\x7e]{8,63}$/.test(key))
+    throw Error('Wpisz klucz WPA2 od 8 do 63 znaków ASCII.');
+}
+function configureLink(mode,opt,zone) {
+  const prev=read('mode');
+  if (changesLan(mode)) {
+    if (!changesLan(prev)) {
+      for (const k of ['ipaddr','netmask','gateway','dns'])
+        write('mrsetup','main',{['lan_'+k]:uci.get('network','lan',k) ?? 'absent'});
+    }
+    write('network','lan',{ipaddr:opt.ip,netmask:'255.255.255.0',
+      gateway:isBridge(mode)?opt.gateway:null,dns:isBridge(mode)?[opt.gateway]:null});
+  } else if (changesLan(prev)) {
+    for (const k of ['ipaddr','netmask','gateway','dns']) {
+      const v=read('lan_'+k);
+      write('network','lan',{[k]:v==='absent'?null:v});
+    }
+  }
+  if (mode==='wisp') {
+    if (prev!=='wisp') uci.add('network','interface','mrwifi');
+    write('network','mrwifi',{proto:'dhcp',auto:'1',peerdns:'1'});
+    write('firewall',zone['.name'],{mtu_fix:'1',network:[...new Set([...list(zone.network),'mrwifi'])]});
+  } else if (prev==='wisp') {
+    uci.remove('network','mrwifi');
+    if (zone) write('firewall',zone['.name'],{network:list(zone.network).filter(n=>n!=='mrwifi')});
+  }
+  if (isWireless(mode)) {
+    if (!isWireless(prev)) {
+      write('mrsetup','main',{channel:uci.get('wireless','radio0','channel') || 'auto'});
+      uci.add('wireless','wifi-iface','mr_uplink');
+    }
+    write('wireless','radio0',{channel:String(opt.bss.channel)});
+    write('wireless','mr_uplink',{device:'radio0',mode:'sta',network:mode==='wds'?'lan':'mrwifi',
+      wds:mode==='wds'?'1':null,ssid:opt.bss.ssid,bssid:opt.bss.bssid,encryption:'psk2',key:opt.key,disabled:'0'});
+  } else if (isWireless(prev)) {
+    uci.remove('wireless','mr_uplink');
+    write('wireless','radio0',{channel:read('channel') || 'auto'});
+  }
+  if (uci.get('network','wan6')) {
+    if (noWan(mode) && !noWan(prev)) {
+      write('mrsetup','main',{saved_wan6:uci.get('network','wan6','auto') ?? 'absent'});
+      write('network','wan6',{auto:'0'});
+    } else if (!noWan(mode) && noWan(prev))
+      write('network','wan6',{auto:read('saved_wan6')==='absent'?null:read('saved_wan6')});
+  }
+}
+
 return baseclass.extend({
   dns(provider) {
     const servers = uci.sections('dhcp','dnsmasq');
@@ -29,35 +107,39 @@ return baseclass.extend({
     write('mrsetup','main',{dns:provider});
   },
 
-  mode(mode,apn) {
-    const dual = mode==='backup' || mode==='balance', ap = mode==='ap';
+  mode(mode,apn,opt={}) {
+    const dual = mode==='backup' || mode==='balance', ap = isBridge(mode), useSim = dual || mode==='sim';
     const lan = uci.get('network','lan'), wan = uci.get('network','wan');
     const qmis = uci.sections('network','interface').filter(s=>s.proto==='qmi');
     const sim = qmis[0]?.['.name'] || 'lte';
     const zones = uci.sections('firewall','zone');
     const zone = zones.find(z=>z.name==='wan');
-    if (!['router','ap','backup','balance'].includes(mode) || !lan || lan.proto!=='static' ||
+    if (!['router','ap','backup','balance','sim','wds','wisp'].includes(mode) || !lan || lan.proto!=='static' ||
         !wan || !['dhcp','static','pppoe'].includes(wan.proto) || !uci.get('dhcp','lan') ||
         qmis.length>1 || sim==='wan' || !/^[a-zA-Z0-9_]{1,15}$/.test(sim) ||
         (!qmis.length && uci.get('network',sim)) || (read('sim') && read('sim')!==sim))
       throw Error('Niestandardowe interfejsy. Sprawdź LAN, WAN i QMI w LuCI.');
-    if (dual && !/^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$/.test(apn))
+    if (useSim && !/^[A-Za-z0-9][A-Za-z0-9.-]{0,99}$/.test(apn))
       throw Error('Wpisz APN operatora, np. internet.');
-    if (dual && (!zone || zone.masq!=='1' || !list(zone.network).includes('wan') ||
+    if (useSim && (!zone || zone.masq!=='1' || !list(zone.network).includes('wan') ||
         zones.some(z=>z.name!=='wan' && list(z.network).includes(sim))))
       throw Error('Sprawdź strefę WAN, NAT i przypisanie interfejsu SIM.');
     const allowed = {interface:['wan',sim],member:['mr_wan','mr_sim'],policy:['mr_policy'],rule:['mr_default']};
     for (const [type,names] of Object.entries(allowed))
       if (uci.sections('mwan3',type).some(s=>!read('sim') || !names.includes(s['.name'])))
         throw Error('Własna konfiguracja mwan3. Użyj zaawansowanego panelu MultiWAN.');
-    if (dual) {
+    checkLink(mode,opt,lan,zone);
+    configureLink(mode,opt,zone);
+    if (useSim) {
       if (!qmis.length) {
         uci.add('network','interface',sim);
         write('network',sim,{proto:'qmi',device:'/dev/cdc-wdm0',pdptype:'ipv4'});
       }
       write('network',sim,{apn,metric:'20',auto:'1',defaultroute:'1'});
-      write('network','wan',{metric:'10',defaultroute:'1'});
-      write('firewall',zone['.name'],{network:[...new Set([...list(zone.network),sim])]});
+      if (dual) write('network','wan',{metric:'10',defaultroute:'1'});
+      write('firewall',zone['.name'],{mtu_fix:'1',network:[...new Set([...list(uci.get('firewall',zone['.name'],'network')),sim])]});
+    }
+    if (dual) {
       for (const iface of ['wan',sim])
         mwan('interface',iface,{enabled:'1',family:'ipv4',track_method:'ping',
           track_ip:['1.1.1.1','9.9.9.9'],reliability:'1',count:'1',timeout:'2',interval:'10',down:'3',up:'3'});
@@ -67,27 +149,22 @@ return baseclass.extend({
       mwan('rule','mr_default',{enabled:'1',family:'ipv4',dest_ip:'0.0.0.0/0',proto:'all',use_policy:'mr_policy'});
       write('mrsetup','main',{sim});
     } else {
-      if (qmis.length) write('network',sim,{auto:'0'});
+      if (!useSim && qmis.length) write('network',sim,{auto:'0'});
       if (read('sim')) {
         for (const id of ['mr_default','mr_policy','mr_wan','mr_sim','wan',sim])
           if (uci.get('mwan3',id)) uci.remove('mwan3',id);
       }
     }
-    write('network','wan',{auto:ap?'0':'1'});
+    write('network','wan',{auto:noWan(mode)?'0':'1'});
     const keys=['ignore','ra','dhcpv6','ndp'];
-    if (ap && read('mode')!=='ap') {
+    if (ap && !isBridge(read('mode'))) {
       for (const k of keys) write('mrsetup','main',{['saved_'+k]:uci.get('dhcp','lan',k) ?? 'absent'});
       write('dhcp','lan',{ignore:'1',ra:'disabled',dhcpv6:'disabled',ndp:'disabled'});
-      if (uci.get('network','wan6')) {
-        write('mrsetup','main',{saved_wan6:uci.get('network','wan6','auto') ?? 'absent'});
-        write('network','wan6',{auto:'0'});
-      }
-    } else if (!ap && read('mode')==='ap') {
+    } else if (!ap && isBridge(read('mode'))) {
       for (const k of keys) {
         const value=read('saved_'+k);
         write('dhcp','lan',{[k]:value==='absent'?null:value});
       }
-      if (uci.get('network','wan6')) write('network','wan6',{auto:read('saved_wan6')==='absent'?null:read('saved_wan6')});
     }
     write('mrsetup','main',{mode});
   }
