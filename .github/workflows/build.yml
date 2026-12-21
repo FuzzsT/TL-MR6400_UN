@@ -76,6 +76,8 @@ jobs:
             test "$(wc -l < checks)" -eq 1
             sha256sum -c checks
           done
+          sha256sum "$ARCHIVE"
+          jq -r .version_code profiles.json
           echo "$EXPECTED_SHA  $ARCHIVE" | sha256sum -c -
           python3 - <<'PY'
           import json
