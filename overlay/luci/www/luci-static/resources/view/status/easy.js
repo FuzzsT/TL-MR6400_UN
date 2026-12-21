@@ -83,6 +83,95 @@ function carrierLabel(c) {
   return label && !/[\x00-\x1f\x7f\ufffd]/.test(label) ? label : code || '—';
 }
 
+const scanInterface = rpc.declare({
+  object:'iwinfo',method:'scan',params:['device'],expect:{results:[]},nobatch:true,reject:true
+});
+let scanning;
+async function scanWifi(progress) {
+  if (scanning) return scanning;
+  scanning=(async()=>{
+    let completed=false;
+    for (let attempt=0;attempt<3;attempt++) {
+      progress.textContent='Szukam sieci 2,4 GHz • próba '+(attempt+1)+' z 3';
+      if (attempt) {
+        await new Promise(resolve=>setTimeout(resolve,1500));
+        await network.flushCache();
+      }
+      try {
+        const radio=(await network.getWifiDevices()).find(r=>r.getName()==='radio0');
+        if (!radio) continue;
+        let result;
+        if (attempt===1) {
+          const nets=await radio.getWifiNetworks();
+          const active=nets.find(n=>n.getMode()==='sta' && n.getIfname()) || nets.find(n=>n.isUp());
+          result=active ? await scanInterface(active.getIfname()) : await radio.getScanList();
+        } else result=await radio.getScanList();
+        const visible=result.filter(b=>b.ssid && b.bssid);
+        completed=true;
+        if (visible.length) return visible.sort((a,b)=>b.signal-a.signal);
+      } catch(e) { if (attempt===2 && !completed) throw e; }
+    }
+    throw Error(completed?'Brak widocznych sieci 2,4 GHz. W zakładce Wi-Fi sprawdź radio i wstrzymaj połączenie z głównym routerem na czas skanu.':'Radio nie jest gotowe. Sprawdź ustawienia Wi-Fi przez LAN.');
+  })();
+  try { return await scanning; } finally { scanning=null; }
+}
+
+async function wifiPage(show) {
+  await uci.load(['wireless','mrsetup']);
+  const conf=uci.get('wireless','radio0') || {};
+  const uplink=uci.get('wireless','mr_uplink');
+  const managed=uplink?.mode==='sta' && ['wds','wisp'].includes(uci.get('mrsetup','main','mode'));
+  const detail=node('div'), nearby=node('div'), note=node('p');
+  const info=card('Wi-Fi 2,4 GHz',detail,button('Odśwież stan',()=>show('Wi-Fi')));
+  const scan=button('Skanuj sieci',async()=>{
+    const progress=node('p');
+    nearby.replaceChildren(progress);
+    try {
+      const results=await scanWifi(progress);
+      progress.textContent='Widoczne sieci • '+results.length;
+      for (const b of results) nearby.append(row(b.ssid,b.signal+' dBm · kanał '+b.channel));
+    } catch(e) { progress.textContent=e.message; }
+  });
+  const recovery=card('Odzyskaj połączenie',node('p','Użyj kabla LAN. Po zastosowaniu zmian Wi-Fi może się na chwilę rozłączyć.'));
+  function action(label,mode) {
+    return button(label,async()=>{
+      try {
+        if (Object.keys(await uci.changes()).length) throw Error('Najpierw zatwierdź lub wycofaj oczekujące zmiany.');
+        mrsetup.recover(mode);
+        await uci.save();
+        await ui.changes.init();
+        note.textContent='W podglądzie wybierz Zapisz i zastosuj. Potem odśwież stan.';
+        ui.changes.displayChanges();
+      } catch(e) { note.textContent=e.message; }
+    });
+  }
+  if (managed) {
+    recovery.append(row('Zapisana sieć',uplink.ssid),row('Blokada BSSID',uplink.bssid || 'Brak'),
+      node('p','Automatyczny wybór zachowuje nazwę i hasło. Pozwala połączyć się z innym punktem tej sieci po zmianie kanału.'),
+      action('Wybieraj kanał i punkt automatycznie','auto'),
+      node('p','Gdy skan dalej jest pusty, wstrzymaj klienta Wi-Fi, zastosuj zmiany i ponów skan. Internet z Wi-Fi będzie wtedy niedostępny.'),
+      uplink.disabled==='1'?action('Wznów połączenie','resume'):action('Wstrzymaj klienta Wi-Fi','pause'));
+  }
+  if (conf.disabled==='1') recovery.append(action('Włącz radio','enable'));
+  recovery.append(note,link('Sieci i skanowanie ↗','network/wireless'));
+  try {
+    await network.flushCache();
+    const radio=(await network.getWifiDevices()).find(r=>r.getName()==='radio0');
+    const up=radio?.isUp();
+    detail.append(node('strong',conf.disabled==='1'?'Radio wyłączone':up?'Radio aktywne':'Radio niedostępne',up?'mrGood':'mrWait'),
+      row('Ustawiony kanał',conf.channel==='auto'?'Automatyczny':conf.channel));
+    if (radio) for (const n of await radio.getWifiNetworks()) {
+      if (n.getMode()==='sta') {
+        const bssid=n.getActiveBSSID();
+        const connected=n.isUp() && bssid && bssid!=='00:00:00:00:00:00';
+        detail.append(row('Połączenie z routerem',connected?n.getActiveSSID():'Brak połączenia'));
+        if (connected) detail.append(row('Sygnał',n.getSignal()+' dBm'),row('Kanał',n.getChannel()));
+      } else if (n.getMode()==='ap') detail.append(row('Sieć lokalna',n.isUp()?n.getActiveSSID():'Nieaktywna'));
+    }
+  } catch(e) { detail.append(node('p','Nie można odczytać stanu radia. '+e.message)); }
+  return grid(info,card('Sieci w pobliżu',scan,button('Konfiguruj połączenie',()=>show('Setup')),nearby),recovery);
+}
+
 async function settings(tab) {
   const dns = tab==='DNS';
   const configs = dns ? ['dhcp','mrsetup'] : ['network','dhcp','firewall','mwan3','mrsetup','wireless'];
@@ -131,9 +220,7 @@ async function settings(tab) {
     found.replaceChildren(new Option('Wybierz sieć WPA2',''));
     scanStatus.textContent='Skanowanie 2,4 GHz…';
     try {
-      const radio=(await network.getWifiDevices()).find(r=>r.getName()==='radio0');
-      if (!radio) throw Error('Nie znaleziono radio0.');
-      results=(await radio.getScanList()).filter(b=>b.ssid).sort((a,b)=>b.signal-a.signal);
+      results=await scanWifi(scanStatus);
       results.forEach((b,i)=>{
         const ok=b.encryption?.wpa?.includes(2) && b.encryption.authentication?.includes('psk');
         const option=new Option(b.ssid+' • '+b.signal+' dBm • kanał '+b.channel+' • '+b.bssid+(ok?'':' • poza WPA2-PSK'),String(i));
@@ -143,7 +230,11 @@ async function settings(tab) {
       scanStatus.textContent='Znaleziono sieci: '+results.length+'. Skan nie sprawdza obsługi WDS.';
     } catch(e) { scanStatus.textContent=e.message; }
   });
-  wifi.append(scan,scanStatus,found,password.field);
+  const lock=node('input'), lockLabel=node('label','Połącz tylko z tym punktem (BSSID)');
+  lock.type='checkbox';
+  lockLabel.prepend(lock);
+  wifi.append(scan,scanStatus,found,password.field,lockLabel,node('p','Domyślnie router szuka zapisanej sieci na wszystkich dostępnych kanałach. Blokadę zaznacz tylko wtedy, gdy chcesz używać konkretnego punktu.'));
+
   let previous='';
   select.onchange = () => {
     const m=select.value;
@@ -165,7 +256,7 @@ async function settings(tab) {
       else {
         if (!address.hidden && !window.confirm('Zmiana adresu LAN na '+ip.control.value+'. Sprawdź adres i połączenie kablowe. Przejść do podglądu?')) return;
         mrsetup.mode(select.value,apn.value.trim(),{ip:ip.control.value.trim(),gateway:gateway.control.value.trim(),
-          bss:results[found.value],key:password.control.value});
+          bss:results[found.value],lock:lock.checked,key:password.control.value});
         password.control.value='';
       }
       await uci.save();
@@ -205,6 +296,11 @@ return view.extend({
     const css = node('style',`
       #mrpanel{background:#edf5f6;color:#123748;border-radius:14px;overflow:hidden;font:15px/1.5 system-ui}
       #mrpanel .mrhead,#mrpanel nav,#mrpanel .mrrow{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+      #mrpanel .mrGood,#mrpanel .mrWait{display:inline-block;padding:6px 12px;border-radius:20px;margin:0 0 14px}
+      #mrpanel .mrGood{background:#d5f5e8;color:#10583d}
+      #mrpanel .mrWait{background:#ffedc5;color:#734300}
+      #mrpanel input[type=checkbox]{display:inline-block;width:auto;margin-right:8px}
+      #mrpanel button:focus-visible{outline:3px solid #d98400;outline-offset:2px}
       #mrpanel .mrhead{background:#075566;color:white;padding:22px;font-size:19px}
       #mrpanel a{color:#006e68;font-weight:600;display:inline-block;padding:8px 0}
       #mrpanel .mrhead a{color:white;font-size:14px;padding:7px 12px;border:1px solid #ffffff80;border-radius:9px}
@@ -248,9 +344,13 @@ return view.extend({
         return;
       }
       if (tab === 'Wi-Fi') {
-        page.replaceChildren(grid(card('Wi-Fi 2,4 GHz',
-          node('p','Po instalacji połącz się kablem LAN. W ustawieniach wybierz Edytuj → Zabezpieczenia sieci, aby odczytać lub zmienić klucz WPA2. Użyj Skanuj, aby znaleźć pobliskie sieci.'),
-          link('Sieci i skanowanie ↗','network/wireless'))));
+        page.replaceChildren(grid(card('Sprawdzam radio…')));
+        try {
+          const content=await wifiPage(show);
+          if (current===revision) page.replaceChildren(content);
+        } catch(e) {
+          if (current===revision) page.replaceChildren(grid(card('Wi-Fi',node('p',e.message),link('Sieci i skanowanie ↗','network/wireless'))));
+        }
         return;
       }
       if (tab === 'DDNS') {
@@ -355,7 +455,7 @@ return view.extend({
               try { test.textContent=(await request('probe')).ok?'Internet odpowiada.':'Brak odpowiedzi. Operator może blokować ICMP.'; }
               catch(e) { test.textContent=e.message; }
             }),refresh),...nets.map(traffic),card('Szybki start',
-              link('Ustaw hasło administratora ↗','system/admin'),node('p','Najpierw zabezpiecz panel. Następnie wybierz Wi-Fi lub skonfiguruj LTE.'),
+              button('Sprawdź Wi-Fi',()=>show('Wi-Fi')),button('Test DNS',()=>show('DNS')),button('Tryb pracy',()=>show('Setup')),node('br'),link('Ustaw hasło administratora ↗','system/admin'),node('br'),
               link('Ustawienia WAN i LTE ↗','network/network'))));
         }
       } catch(e) { if (current===revision) page.replaceChildren(grid(card('Błąd odczytu',node('p',e.message),refresh))); }

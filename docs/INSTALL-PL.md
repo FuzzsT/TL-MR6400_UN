@@ -56,3 +56,13 @@ W Setup można też wybrać router z samą SIM, AP przez Wi-Fi WDS oraz WISP. Po
 - WISP nie wymaga WDS. MR6400 pobiera adres z Wi-Fi głównego routera i routuje ruch z osobnej sieci, np. 192.168.2.1/24. Przejście z AP lub WISP do zwykłego routera przywraca poprzednią adresację LAN. Odłącz uplink LAN przed ponownym włączeniem serwera DHCP.
 - Tryb SIM wyłącza autostart WAN i WAN6. W trybach z SIM i WISP kreator włącza dostosowanie MSS dla TCP w strefie WAN. Nie wymusza stałej wartości MTU.
 - W zakładce DNS przycisk „Sprawdź DNS” wykonuje dwa zapytania o example.org, lokalnie i do 1.1.1.1. Jeśli działa tylko drugi test, sprawdź konfigurację dnsmasq i wybierz ręczny serwer DNS. Jeśli nie działa żaden, sprawdź bramę, aktywną trasę WAN i łączność IP. Test nie mierzy szybkości ani nie wyklucza problemu z DNS w systemie klienta.
+
+## Brak Wi-Fi po restarcie
+
+Podłącz komputer kablem do LAN. Otwórz aktualny adres zarządzania, następnie Prosty panel → Wi-Fi. Sprawdź stan radia, zapisaną sieć i kanał. Skan ponawia próbę do trzech razy. Zachowane ustawienia starszej wersji nie zmienią się samoczynnie.
+
+1. W przypadku połączenia WDS lub WISP z kreatora wybierz „Wybieraj kanał i punkt automatycznie”. Zapisz i zastosuj. Usunięta zostanie blokada BSSID. Nazwa i hasło pozostaną.
+2. Jeśli nadal brak sieci, wstrzymaj klienta Wi-Fi, zastosuj i ponów skan przez LAN. Na czas wstrzymania nie działa internet z Wi-Fi. Wznów klienta albo wybierz nową sieć w Setup. Przy zmianie sieci upewnij się, że adresy w kreatorze są poprawne.
+3. Dla interfejsów utworzonych ręcznie użyj „Sieci i skanowanie” w LuCI. Nie wyłączaj lokalnego AP podczas diagnozowania klienta.
+
+Nowe profile szukają sieci po SSID na automatycznym kanale. W przypadku wielu punktów o tej samej nazwie można wybrać blokadę konkretnego BSSID.

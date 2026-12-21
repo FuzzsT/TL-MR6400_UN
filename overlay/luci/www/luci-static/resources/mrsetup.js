@@ -83,9 +83,9 @@ function configureLink(mode,opt,zone) {
       write('mrsetup','main',{channel:uci.get('wireless','radio0','channel') || 'auto'});
       uci.add('wireless','wifi-iface','mr_uplink');
     }
-    write('wireless','radio0',{channel:String(opt.bss.channel)});
+    write('wireless','radio0',{channel:'auto'});
     write('wireless','mr_uplink',{device:'radio0',mode:'sta',network:mode==='wds'?'lan':'mrwifi',
-      wds:mode==='wds'?'1':null,ssid:opt.bss.ssid,bssid:opt.bss.bssid,encryption:'psk2',key:opt.key,disabled:'0'});
+      wds:mode==='wds'?'1':null,ssid:opt.bss.ssid,bssid:opt.lock?opt.bss.bssid:null,encryption:'psk2',key:opt.key,disabled:'0'});
   } else if (isWireless(prev)) {
     uci.remove('wireless','mr_uplink');
     write('wireless','radio0',{channel:read('channel') || 'auto'});
@@ -100,6 +100,21 @@ function configureLink(mode,opt,zone) {
 }
 
 return baseclass.extend({
+  recover(action) {
+    const radio=uci.get('wireless','radio0');
+    const sta=uci.get('wireless','mr_uplink');
+    if (radio?.band!=='2g' || !['enable','auto','pause','resume'].includes(action))
+      throw Error('Sprawdź konfigurację radia 2,4 GHz.');
+    if (action!=='enable') {
+      if (!isWireless(read('mode')) || sta?.mode!=='sta' || sta.device!=='radio0')
+        throw Error('Brak połączenia utworzonego przez Setup.');
+      write('wireless','mr_uplink',{disabled:action==='pause'?'1':'0'});
+      if (action==='auto') write('wireless','mr_uplink',{bssid:null});
+      write('wireless','radio0',{channel:'auto'});
+    }
+    write('wireless','radio0',{disabled:'0'});
+  },
+
   dns(provider) {
     const servers = uci.sections('dhcp','dnsmasq');
     if (servers.length !== 1 || !['auto',...Object.keys(providers)].includes(provider))

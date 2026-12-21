@@ -12,7 +12,7 @@ const ui={changes:{init:async()=>{},displayChanges:()=>reviewed.push('review')}}
 const mrsetup={mode:(mode,apn)=>reviewed.push(mode,apn),dns:provider=>reviewed.push(provider)};
 const net={isUp:()=>true,getProtocol:()=>'qmi',getName:()=>'lte',getL3Device:()=>null,getIPAddr:()=>'10.0.0.1',getUptime:()=>120};
 const sent=[];
-const radio={getName:()=>'radio0',getScanList:async()=>[
+const radio={isUp:()=>true,getWifiNetworks:async()=>[],getName:()=>'radio0',getScanList:async()=>[
   {ssid:'TestNet',channel:6,signal:-63,bssid:'00:11:22:33:44:55',encryption:{wpa:[2],authentication:['psk']}},
   {ssid:'Open',signal:-79,channel:1,bssid:'00:11:22:33:44:56',encryption:{}}]};
 const network={getWifiDevices:async()=>[radio],flushCache:()=>{},getWANNetworks:()=>[net],getWAN6Networks:()=>[],getNetworks:()=>[net]};
@@ -35,7 +35,7 @@ async function click(title) {
     if(tab==='Setup'){
       const mode=panel.querySelector('select');
       mode.value='wds'; mode.onchange();
-      await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+      for(let i=0;i<12;i++)await Promise.resolve();
       const found=panel.querySelectorAll('select')[1];
       if(!found.options[1]?.text.includes('TestNet') || !found.options[2]?.disabled)throw Error('scan');
       if(!panel.innerText.includes('WDS'))throw Error('bridge');
@@ -44,6 +44,17 @@ async function click(title) {
       if(panel.querySelector('label').hidden)throw Error('APN');
       panel.querySelector('input').value='internet';
       await click('Przejrzyj zmiany');
+    }
+    if(tab==='Wi-Fi'){
+      if(!panel.innerText.includes('Radio aktywne'))throw Error('radio');
+      const original=radio.getScanList;
+      let attempts=0;
+      radio.getScanList=async()=>++attempts===1?[]:original();
+      const timer=window.setTimeout;
+      window.setTimeout=fn=>queueMicrotask(fn);
+      await click('Skanuj sieci');
+      window.setTimeout=timer;
+      if(attempts!==2 || !panel.innerText.includes('TestNet'))throw Error('retry');
     }
     if(tab==='DNS'){
       await click('Sprawdź DNS');
