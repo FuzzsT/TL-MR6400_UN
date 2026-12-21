@@ -1,0 +1,20 @@
+{
+  "luci-mr6400-status": {
+    "description": "Read-only MR6400 health and LTE queries",
+    "read": {
+      "ubus": {
+        "file": [
+          "exec"
+        ]
+      },
+      "file": {
+        "/usr/sbin/mr6400-health": [
+          "exec"
+        ],
+        "/usr/sbin/mr6400-modem": [
+          "exec"
+        ]
+      }
+    }
+  }
+}

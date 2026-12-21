@@ -1,0 +1,126 @@
+name: TL-MR6400 V7 LowRAM and LTE firmware
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build.yml'
+      - 'overlay/**'
+      - 'tools/**'
+  workflow_dispatch:
+    inputs:
+      imagebuilder_sha256:
+        description: Expected SHA-256 from official ramips/mt76x8 snapshot index (required if snapshot has rotated)
+        type: string
+        default: '08833997e797bed14b40d49ed10f426ce311703fa7d9fc786477fa89f5a890ed'
+permissions:
+  contents: read
+concurrency:
+  group: mr6400-v7-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [lowram, luci-lite]
+    env:
+      BASE: https://downloads.openwrt.org/snapshots/targets/ramips/mt76x8
+      ARCHIVE: openwrt-imagebuilder-ramips-mt76x8.Linux-x86_64.tar.zst
+      EXPECTED_SHA: ${{ inputs.imagebuilder_sha256 || '08833997e797bed14b40d49ed10f426ce311703fa7d9fc786477fa89f5a890ed' }}
+      VARIANT: ${{ matrix.variant }}
+      PROFILE: tplink_tl-mr6400-v7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Static validation and regression tests
+        run: |
+          set -euo pipefail
+          for script in overlay/common/usr/sbin/* overlay/common/etc/uci-defaults/*; do sh -n "$script"; done
+          node --check overlay/luci/www/luci-static/resources/view/status/mr6400.js
+          python3 -m json.tool overlay/luci/usr/share/luci/menu.d/mr6400.json >/dev/null
+          python3 -m json.tool overlay/luci/usr/share/rpcd/acl.d/luci-mr6400.json >/dev/null
+          python3 tools/test_verify.py
+          overlay/common/usr/sbin/mr6400-memwatch 1 1 | tee memory-sample.csv
+          test "$(wc -l < memory-sample.csv)" -eq 2
+          if overlay/common/usr/sbin/mr6400-memwatch 0 1; then exit 1; fi
+      - name: Install ImageBuilder host prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential gawk gettext libncurses-dev libssl-dev python3 unzip rsync file zlib1g-dev zstd squashfs-tools
+      - name: Download verified official snapshot and confirm device profile
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ ]]
+          mkdir -p intake
+          cd intake
+          curl -fLSs --retry 3 "$BASE/sha256sums" -o sha256sums
+          for item in "$ARCHIVE" profiles.json config.buildinfo feeds.buildinfo; do
+            curl -fLSs --retry 3 "$BASE/$item" -o "$item"
+            awk -v filename="$item" '{n=$2;sub(/^\*/,"",n);if(n==filename)print $1"  "filename}' sha256sums > checks
+            test "$(wc -l < checks)" -eq 1
+            sha256sum -c checks
+          done
+          echo "$EXPECTED_SHA  $ARCHIVE" | sha256sum -c -
+          python3 - <<'PY'
+          import json
+          p=json.load(open("profiles.json"))
+          assert p["target"]=="ramips/mt76x8"
+          d=p["profiles"]["tplink_tl-mr6400-v7"]
+          assert "tplink,tl-mr6400-v7" in d["supported_devices"]
+          assert {"sysupgrade","tftp-recovery"} <= {x["type"] for x in d["images"]}
+          print("Snapshot:",p.get("version_number"),p.get("version_code"))
+          print("Profile:",d["titles"])
+          PY
+          mkdir ../builder
+          tar --zstd -xf "$ARCHIVE" --strip-components=1 -C ../builder
+      - name: Build custom V7 image (preserve upstream kernel and drivers)
+        run: |
+          set -euo pipefail
+          mkdir -p staging
+          cp -a overlay/common/. staging/
+          packages=''
+          if [ "$VARIANT" = luci-lite ]; then
+            cp -a overlay/luci/. staging/
+            packages='luci-light luci-proto-qmi'
+          fi
+          chmod 755 staging/usr/sbin/* staging/etc/uci-defaults/*
+          make -C builder info > imagebuilder-info.txt
+          grep -F "$PROFILE" imagebuilder-info.txt
+          make -C builder image PROFILE="$PROFILE" PACKAGES="$packages" FILES="$PWD/staging" 2>&1 | tee build.log
+      - name: Validate generated hardware headers, metadata, overlay and package manifest
+        run: |
+          set -euo pipefail
+          mkdir output
+          dir=builder/bin/targets/ramips/mt76x8
+          cp "$dir/"*-"$PROFILE"-squashfs-sysupgrade.bin "$dir/"*-"$PROFILE"-squashfs-tftp-recovery.bin output/
+          cp "$dir/"*.manifest output/
+          fwtool=$(find builder/staging_dir -type f -name fwtool -perm -111 -print -quit)
+          test -n "$fwtool"
+          python3 tools/verify.py output "$fwtool" "$VARIANT" overlay/common overlay/luci
+          cp intake/profiles.json intake/config.buildinfo intake/feeds.buildinfo intake/sha256sums output/
+          cp docs/INSTALL-PL.md output/
+          printf 'variant=%s\nproject_commit=%s\nimagebuilder_sha256=%s\nsource=%s\n' "$VARIANT" "$GITHUB_SHA" "$EXPECTED_SHA" "$BASE" > output/PROVENANCE.txt
+          cd output
+          sha256sum ./* > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat VALIDATION.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TL-MR6400-V7-${{ matrix.variant }}-EXPERIMENTAL
+          path: output/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TL-MR6400-V7-${{ matrix.variant }}-build-log
+          path: |
+            build.log
+            imagebuilder-info.txt
+            memory-sample.csv
+          if-no-files-found: warn
+          retention-days: 14

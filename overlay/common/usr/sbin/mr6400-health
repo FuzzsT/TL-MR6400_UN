@@ -1,0 +1,17 @@
+#!/bin/sh
+# On-demand diagnostics; never mutate system state.
+set -eu
+printf '=== BOARD ===\n'
+cat /tmp/sysinfo/board_name 2>/dev/null || true
+printf '=== MEMORY (KiB) ===\n'
+awk '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SReclaimable|Slab|SwapTotal|SwapFree):/ {print}' /proc/meminfo
+printf '=== UPTIME / LOAD ===\n'
+cat /proc/uptime /proc/loadavg
+printf '=== CONNTRACK ===\n'
+for name in nf_conntrack_count nf_conntrack_max; do
+  [ ! -r "/proc/sys/net/netfilter/$name" ] || printf '%s: %s\n' "$name" "$(cat "/proc/sys/net/netfilter/$name")"
+done
+printf '=== FLASH / OVERLAY ===\n'
+df -k / /overlay 2>/dev/null || true
+printf '=== OOM / ALLOCATION ERRORS (recent count, not a leak detector) ===\n'
+logread 2>/dev/null | tail -n 100 | grep -Eic 'out of memory|oom-kill|page allocation failure' || true

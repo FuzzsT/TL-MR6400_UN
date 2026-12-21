@@ -1,0 +1,9 @@
+#!/bin/sh
+# Default-sized volatile log only; preserve non-default administrator settings.
+set -eu
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'tplink,tl-mr6400-v7' ] || exit 0
+current="$(uci -q get 'system.@system[0].log_size' || true)"
+[ "$current" = 128 ] || exit 0
+uci set 'system.@system[0].log_size=64'
+uci commit system
+exit 0

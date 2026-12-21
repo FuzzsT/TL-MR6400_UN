@@ -1,0 +1,21 @@
+#!/bin/sh
+# Manual, bounded CSV sampling; no files or persistent service.
+set -eu
+[ "$#" -le 2 ] || { echo 'Usage: mr6400-memwatch [samples 1-120] [interval 1-60]' >&2; exit 2; }
+samples="${1:-30}"; interval="${2:-10}"
+case "$samples" in ''|*[!0-9]*) exit 2;; esac
+case "$interval" in ''|*[!0-9]*) exit 2;; esac
+[ "${#samples}" -le 3 ] && [ "${#interval}" -le 2 ] || exit 2
+[ "$samples" -ge 1 ] && [ "$samples" -le 120 ] &&
+[ "$interval" -ge 1 ] && [ "$interval" -le 60 ] || exit 2
+printf 'epoch,available_kib,slab_kib,unreclaimable_kib,swapfree_kib,processes\n'
+i=0
+while [ "$i" -lt "$samples" ]; do
+  count=0
+  for proc in /proc/[0-9]*; do [ ! -d "$proc" ] || count=$((count+1)); done
+  awk -v t="$(date +%s)" -v count="$count" '
+    /^MemAvailable:/ {a=$2} /^Slab:/ {s=$2} /^SUnreclaim:/ {u=$2} /^SwapFree:/ {f=$2}
+    END {printf "%s,%s,%s,%s,%s,%s\n", t,a,s,u,f,count}' /proc/meminfo
+  i=$((i+1))
+  [ "$i" -ge "$samples" ] || sleep "$interval"
+done

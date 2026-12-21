@@ -1,0 +1,15 @@
+{
+  "admin/status/mr6400": {
+    "title": "MR6400 Health & LTE",
+    "order": 95,
+    "action": {
+      "type": "view",
+      "path": "status/mr6400"
+    },
+    "depends": {
+      "acl": [
+        "luci-mr6400-status"
+      ]
+    }
+  }
+}
