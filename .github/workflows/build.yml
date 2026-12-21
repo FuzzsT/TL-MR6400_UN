@@ -50,7 +50,8 @@ jobs:
           sh -n overlay/luci/usr/libexec/rpcd/mr6400
           node --check overlay/luci/www/luci-static/resources/view/status/easy.js
           python3 tools/test_panel.py
-          python3 tools/test_ui.py
+          python3 tools/test_rpc.py
+          dbus-run-session -- python3 tools/test_ui.py
           python3 tools/test_verify.py
           overlay/common/usr/sbin/mr6400-memwatch 1 1 | tee memory-sample.csv
           test "$(wc -l < memory-sample.csv)" -eq 2
@@ -88,9 +89,9 @@ jobs:
       - name: Build custom V7 image (preserve upstream kernel and drivers)
         run: |
           set -euo pipefail
-          export OPENSSL_CONF=/etc/ssl/openssl.cnf
-          test -r "$OPENSSL_CONF"
           python3 tools/prepare_builder.py builder
+          export OPENSSL_CONF="$PWD/builder/host-openssl.cnf"
+          test -s "$OPENSSL_CONF"
           mkdir -p staging
           cp -a overlay/common/. staging/
           packages=''
@@ -111,6 +112,12 @@ jobs:
           make -C builder info > imagebuilder-info.txt
           grep -F "$PROFILE" imagebuilder-info.txt
           make -C builder image PROFILE="$PROFILE" PACKAGES="$packages" FILES="$PWD/staging" 2>&1 | tee build.log
+          if compgen -G 'builder/packages/*.apk' >/dev/null; then
+            test -s builder/packages/packages.adb
+          fi
+          if grep -E 'Error configuring OpenSSL|WARNING: opening .*packages/packages.adb' build.log; then
+            exit 1
+          fi
       - name: Validate generated hardware headers, metadata, overlay and package manifest
         run: |
           set -euo pipefail
