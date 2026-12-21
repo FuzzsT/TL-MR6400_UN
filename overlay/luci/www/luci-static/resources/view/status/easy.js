@@ -163,7 +163,7 @@ async function wifiPage(show) {
     if (radio) for (const n of await radio.getWifiNetworks()) {
       if (n.getMode()==='sta') {
         const bssid=n.getActiveBSSID();
-        const connected=n.isUp() && bssid && bssid!=='00:00:00:00:00:00';
+        const connected=n.isUp() && n.getSignal()<0 && bssid && bssid!=='00:00:00:00:00:00';
         detail.append(row('Połączenie z routerem',connected?n.getActiveSSID():'Brak połączenia'));
         if (connected) detail.append(row('Sygnał',n.getSignal()+' dBm'),row('Kanał',n.getChannel()));
       } else if (n.getMode()==='ap') detail.append(row('Sieć lokalna',n.isUp()?n.getActiveSSID():'Nieaktywna'));
