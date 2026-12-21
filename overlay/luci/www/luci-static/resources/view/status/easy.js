@@ -2,6 +2,9 @@
 'require view';
 'require network';
 'require rpc';
+'require uci';
+'require ui';
+'require mrsetup';
 
 const methods = {};
 for (const [method, params] of Object.entries({
@@ -72,6 +75,66 @@ function simplify(text) {
   return text.replace(/ł/g,'l').replace(/Ł/g,'L').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();
 }
 
+function carrierLabel(c) {
+  const code = c.plmn_mcc != null && c.plmn_mnc != null ?
+    c.plmn_mcc+'-'+String(c.plmn_mnc).padStart(2,'0') : '';
+  if (code==='260-01') return 'Plus / Polkomtel (260-01)';
+  const label = c.plmn_description || '';
+  return label && !/[\x00-\x1f\x7f\ufffd]/.test(label) ? label : code || '—';
+}
+
+async function settings(tab) {
+  const dns = tab==='DNS';
+  const configs = dns ? ['dhcp','mrsetup'] : ['network','dhcp','firewall','mwan3','mrsetup'];
+  await uci.load(configs);
+  const choices = dns ? {
+    auto:'Automatycznie od dostawcy',cloudflare:'Cloudflare · 1.1.1.1',quad9:'Quad9 · 9.9.9.9',google:'Google · 8.8.8.8'
+  } : {
+    router:'Router • WAN kablowy',ap:'Punkt dostępowy • AP',backup:'Router • awaryjna SIM',balance:'Router • pomocnicza SIM'
+  };
+  const hints = {
+    router:'Włącza WAN i wyłącza automatyczne łączenie QMI. Ustawienia operatora zostają zapisane.',
+    ap:'Pozostawia bieżący adres LAN. Najpierw ustaw wolny adres w sieci głównego routera poza pulą DHCP. Kreator wyłączy serwer DHCP, RA i DHCPv6 oraz automatyczny start WAN i QMI. Po zastosowaniu połącz oba routery portami LAN.',
+    backup:'WAN ma priorytet. Po trzech nieudanych testach mwan3 kieruje nowe połączenia IPv4 na LTE. Po powrocie WAN wraca do kabla. Testy zużywają dane SIM.',
+    balance:'Nowe połączenia IPv4 są rozdzielane w proporcji około 3 do 1 na korzyść WAN. SIM zużywa dane także przy sprawnym WAN. Pojedynczy transfer nie sumuje prędkości.'
+  };
+  const select = node('select'), hint = node('p'), status = node('p'), apn = node('input');
+  select.setAttribute('aria-label',dns?'Serwery DNS':'Tryb pracy');
+  select.add(new Option(dns?'Wybierz dostawcę DNS':'Wybierz tryb pracy',''));
+  for (const [k,v] of Object.entries(choices)) select.add(new Option(v,k));
+  const saved = uci.get('mrsetup','main',dns?'dns':'mode');
+  const current = node('p','Ostatni wybór w kreatorze • '+(choices[saved] || 'brak'));
+  const field = node('label','APN operatora SIM');
+  field.append(apn);
+  apn.placeholder = 'np. internet';
+  if (!dns) apn.value = uci.sections('network','interface').find(s=>s.proto==='qmi')?.apn || '';
+  select.onchange = () => {
+    field.hidden = !['backup','balance'].includes(select.value);
+    hint.textContent = dns ? 'Zmienia przekazywanie zapytań DNS przez dnsmasq dla klientów korzystających z routera. Nie aktualizuje nazwy DDNS.' : hints[select.value] || 'Połącz się przez LAN i wykonaj kopię ustawień przed zmianą trybu.';
+  };
+  select.onchange();
+  const review = button('Przejrzyj zmiany',async()=>{
+    try {
+      if (!select.value) throw Error('Najpierw wybierz opcję.');
+      if (Object.keys(await uci.changes()).length) throw Error('Najpierw zastosuj lub wycofaj oczekujące zmiany w LuCI.');
+      if (dns) mrsetup.dns(select.value);
+      else mrsetup.mode(select.value,apn.value.trim());
+      await uci.save();
+      await ui.changes.init();
+      status.textContent='Sprawdź listę i wybierz Zapisz i zastosuj lub Wycofaj.';
+      ui.changes.displayChanges();
+    } catch(e) { status.textContent=e.message; }
+  });
+  const detail = dns ? card('DNS i nazwy hostów',
+    row('Serwery ręczne',L.toArray(uci.sections('dhcp','dnsmasq')[0]?.server).join(', ') || 'brak'),
+    link('Zaawansowane ustawienia DNS ↗','network/dns'),node('br'),link('Dynamic DNS i No-IP ↗','services/ddns')) :
+    card('Przed zmianą',row('Adres LAN',uci.get('network','lan','ipaddr')),
+      link('Ustawienia LAN, WAN i PIN SIM ↗','network/network'),node('br'),
+      link('Kopia konfiguracji ↗','system/flash'),node('br'),link('Stan MultiWAN ↗','status/mwan3/overview'),
+      node('p','Kreator obsługuje jeden modem QMI i standardową strefę WAN. Monitorowanie łączy używa ICMP do 1.1.1.1 i 9.9.9.9.'));
+  return grid(card(dns?'Serwery DNS':'Jak ma działać router?',current,select,hint,field,review,status),detail);
+}
+
 return view.extend({
   render: function() {
     const root = node('div'), head = node('div',null,'mrhead'), nav = node('nav'), page = node('div');
@@ -91,7 +154,8 @@ return view.extend({
       #mrpanel h3{margin:0 0 14px;color:#10384a;font-size:19px;background:none;border:0;padding:0}
       #mrpanel .mrrow{border-top:1px solid #e3edef;padding:10px 0}
       #mrpanel p{white-space:pre-wrap;margin:10px 0;color:#415c68}
-      #mrpanel input,#mrpanel textarea{display:block;margin:6px 0 12px;width:100%;padding:10px;border:1px solid #9bb7be;border-radius:8px;background:white;color:#123748;box-sizing:border-box}
+      #mrpanel [hidden]{display:none}
+      #mrpanel select,#mrpanel input,#mrpanel textarea{display:block;margin:6px 0 12px;width:100%;padding:10px;border:1px solid #9bb7be;border-radius:8px;background:white;color:#123748;box-sizing:border-box}
       #mrpanel label{display:block;color:#123748;float:none;width:auto;text-align:left}
     `);
     head.append(node('strong','TL-MR6400 V7'),link('Panel OpenWrt ↗','status/overview'));
@@ -109,6 +173,16 @@ return view.extend({
       const current = ++revision;
       for (const b of nav.children) b.setAttribute('aria-pressed',String(b.textContent === tab));
       const refresh = button('Odśwież',()=>show(tab));
+      if (tab === 'Setup' || tab === 'DNS') {
+        page.replaceChildren(grid(card('Wczytywanie konfiguracji…')));
+        try {
+          const content = await settings(tab);
+          if (current === revision) page.replaceChildren(content);
+        } catch(e) {
+          if (current === revision) page.replaceChildren(grid(card('Sprawdź uprawnienia administratora',node('p',e.message))));
+        }
+        return;
+      }
       if (tab === 'Wi-Fi') {
         page.replaceChildren(grid(card('Wi-Fi 2,4 GHz',
           node('p','Po instalacji połącz się kablem LAN. W ustawieniach wybierz Edytuj → Zabezpieczenia sieci, aby odczytać lub zmienić klucz WPA2. Użyj Skanuj, aby znaleźć pobliskie sieci.'),
@@ -197,7 +271,7 @@ return view.extend({
             link('Ustawienia interfejsów ↗','network/network'))));
           try {
             const c = await request('carrier');
-            info.append(row('Operator',c.plmn_description || c.plmn_mcc),row('Rejestracja',c.registration),
+            info.append(row('Operator',carrierLabel(c)),row('Rejestracja',c.registration==='registered'?'Zarejestrowano':c.registration),
               row('Roaming',c.roaming == null ? null : c.roaming?'Tak':'Nie'));
           } catch(e) { info.append(node('p',e.message)); }
           if (current !== revision) return;
@@ -205,7 +279,7 @@ return view.extend({
             const s = await request('signal');
             info.append(row('Technologia',s.type));
             for (const key of ['rsrp','rsrq','rssi','snr'])
-              if (s[key]!=null) info.append(row(key.toUpperCase(),s[key]+(['rsrp','rssi'].includes(key)?' dBm':' dB')));
+              if (s[key]!=null) info.append(row(key.toUpperCase(),Number(s[key].toFixed(1))+(['rsrp','rssi'].includes(key)?' dBm':' dB')));
           } catch(e) { info.append(node('p',e.message)); }
         } else {
           const nets = [...new Set([...(await network.getWANNetworks()),...(await network.getWAN6Networks())])];
@@ -222,8 +296,8 @@ return view.extend({
         }
       } catch(e) { if (current===revision) page.replaceChildren(grid(card('Błąd odczytu',node('p',e.message),refresh))); }
     }
-    for (const tab of ['Internet','Wi-Fi','SIM','SMS','DDNS']) nav.append(button(tab,()=>show(tab)));
-    show('Internet');
+    for (const tab of ['Internet','Setup','Wi-Fi','SIM','SMS','DNS','DDNS']) nav.append(button(tab,()=>show(tab)));
+    show(({mrsetup:'Setup',mrdns:'DNS',mrddns:'DDNS'})[L.env.requestpath.at(-1)] || 'Internet');
     return root;
   },
   handleSaveApply: null, handleSave: null, handleReset: null

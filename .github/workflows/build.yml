@@ -49,6 +49,7 @@ jobs:
           python3 -m json.tool overlay/luci/usr/share/rpcd/acl.d/luci-mr6400.json >/dev/null
           sh -n overlay/luci/usr/libexec/rpcd/mr6400
           node --check overlay/luci/www/luci-static/resources/view/status/easy.js
+          node tools/test_setup.js
           python3 tools/test_panel.py
           python3 tools/test_rpc.py
           python3 tools/test_verify.py
@@ -97,12 +98,10 @@ jobs:
           cp -a overlay/common/. staging/
           packages=''
           if [ "$VARIANT" != lowram-headless ]; then
-            packages='luci-light luci-proto-qmi uhttpd rpcd luci-app-ddns ddns-scripts-noip ca-bundle'
-            python3 tools/prepare_builder.py builder
-          mkdir -p staging/etc/uci-defaults
+            packages='luci-light luci-proto-qmi uhttpd rpcd luci-app-ddns ddns-scripts-noip ca-bundle mwan3 luci-app-mwan3'
+            mkdir -p staging/etc/uci-defaults
             cp overlay/gui/95-mr6400-gui staging/etc/uci-defaults/
-            python3 tools/prepare_builder.py builder
-          mkdir -p staging/www
+            mkdir -p staging/www
             cp overlay/gui/www/index.html staging/www/index.html
             grep -F '/cgi-bin/luci/' staging/www/index.html
             cp -a overlay/luci/. staging/

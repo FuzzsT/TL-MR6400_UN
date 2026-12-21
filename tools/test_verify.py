@@ -25,7 +25,7 @@ class TestPackages(unittest.TestCase):
     def test_gui_required(self):
         with self.assertRaises(ValueError): check_packages(REQ, "lowram-fastboot")
     def test_gui_valid(self):
-        check_packages(REQ | {"luci-base","luci-proto-qmi","uhttpd","rpcd","luci-app-ddns","ddns-scripts-noip","ddns-scripts","ca-bundle"}, "lowram-fastboot")
+        check_packages(REQ | {"luci-base","luci-proto-qmi","uhttpd","rpcd","luci-app-ddns","ddns-scripts-noip","ddns-scripts","ca-bundle","mwan3","luci-app-mwan3"}, "lowram-fastboot")
     def test_headless(self):
         check_packages(REQ, "lowram-headless")
         with self.assertRaises(ValueError): check_packages(REQ | {"luci-base"}, "lowram-headless")

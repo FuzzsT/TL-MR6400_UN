@@ -37,3 +37,13 @@ Wybierz luci-lite dla polskich tłumaczeń LuCI i DDNS albo lowram-fastboot dla 
 - DDNS otwiera konfigurator LuCI. Wybierz no-ip.com, wpisz dane DDNS, włącz HTTPS z weryfikacją certyfikatu, wybierz interfejs i włącz usługę. Sprawdź wynik aktualizacji w LuCI. CGNAT może uniemożliwić połączenia przychodzące. Nie wystawiaj panelu na WAN.
 
 Przed normalnym użyciem sprawdź na V7 skanowanie, odczyt SMS, wysyłkę na własny numer, zachowanie po restarcie i aktualizację DDNS. Wersja headless pomija panel i inicjalizację Wi-Fi.
+
+## Setup, DNS i dwa łącza
+
+W LuCI otwórz Status → Setup • Tryb pracy, DNS albo DDNS • No-IP. Te same zakładki znajdziesz w prostym panelu. Jeśli przeglądarka nadal pokazuje dawny widok, odśwież stronę przez Ctrl+F5 i sprawdź wersję obrazu. Przed zmianami zrób kopię konfiguracji. Kreator przygotowuje zmiany UCI do przeglądu w LuCI. Wybierz zwykłe „Zapisz i zastosuj” z kontrolą połączenia lub wycofaj zmiany. Nie stosuj bez sprawdzenia.
+
+- Router używa WAN i wyłącza automatyczny start QMI.
+- AP zachowuje adres LAN i sieć Wi-Fi. Przed przełączeniem ustaw wolny adres LAN w podsieci głównego routera poza jego pulą DHCP. Połącz LAN z LAN po wyłączeniu serwera DHCP. Port WAN pozostaje oddzielny. Powrót do routera przywraca ustawienia DHCP i RA zapamiętane przez kreator.
+- Awaryjna SIM używa mwan3 dla IPv4. Przy standardowej konfiguracji WAN kreator ustawia metryki tras 10 i 20, włącza QMI w strefie WAN i tworzy regułę preferującą kabel. Wpisz właściwy APN. PIN ustaw wcześniej w LuCI. Utrata połączenia może przerwać trwające sesje.
+- Pomocnicza SIM rozdziela nowe połączenia IPv4 między WAN i LTE z wagami 3 i 1. Nie sumuje przepustowości jednego pobierania. Oba tryby testują dostęp do 1.1.1.1 i 9.9.9.9. Mogą naliczać opłaty za transmisję. Sprawdź status mwan3, odłącz i ponownie podłącz kabel WAN. IPv6 pozostaje poza polityką przełączania.
+- DNS zmienia przekazywanie zapytań w dnsmasq. Własne reguły wymagają edycji w LuCI. DDNS służy do aktualizacji nazwy hosta, np. No-IP.

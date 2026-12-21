@@ -5,13 +5,14 @@ from pathlib import Path
 
 src=Path("overlay/luci/www/luci-static/resources/view/status/easy.js").read_text()
 html="""<!doctype html><meta charset="utf-8"><body style="width:340px"><script>
-const L={url:(...args)=>'/cgi-bin/luci/'+args.join('/')};
+const L={env:{requestpath:['admin','status','easy']},toArray:v=>v?[v]:[],url:(...args)=>'/cgi-bin/luci/'+args.join('/')};
+const uci={load:async()=>{},get:()=>null,sections:()=>[]};
 const net={isUp:()=>true,getProtocol:()=>'qmi',getName:()=>'lte',getL3Device:()=>null,getIPAddr:()=>'10.0.0.1',getUptime:()=>120};
 const sent=[];
 const network={flushCache:()=>{},getWANNetworks:()=>[net],getWAN6Networks:()=>[],getNetworks:()=>[net]};
 const rpc={declare:({method})=>async(...args)=>{
   if(method==='send'){sent.push(args);return {ok:true}}
-  return {data:JSON.stringify(({inbox:[4],message:{sender:'+48123456789',text:'<img src=x>'},carrier:{registration:'registered'},signal:{rsrp:-88}})[method])}
+  return {data:JSON.stringify(({inbox:[4],message:{sender:'+48123456789',text:'<img src=x>'},carrier:{registration:'registered',plmn_mcc:260,plmn_mnc:1,plmn_description:'Pv}'},signal:{rsrp:-88,snr:11.800000000000001}})[method])}
 }};
 const panel=(function(view,network,rpc){
 """+src+"""
@@ -22,8 +23,14 @@ async function click(title) {
   if(panel.scrollWidth>panel.clientWidth) throw Error(title);
 }
 (async()=>{
-  for(const [tab,value] of Object.entries({'Internet':'Aktywna','Wi-Fi':'Sieci i skanowanie','DDNS':'No-IP','SIM':'-88 dBm','SMS':'SMS #4'})){
+  for(const [tab,value] of Object.entries({'Internet':'Aktywna','Setup':'Jak ma działać router?','DNS':'Serwery DNS','Wi-Fi':'Sieci i skanowanie','DDNS':'No-IP','SIM':'-88 dBm','SMS':'SMS #4'})){
     await click(tab);
+    if(tab==='Setup'){
+      const select=panel.querySelector('select');
+      select.value='backup'; select.onchange();
+      if(panel.querySelector('label').hidden)throw Error('APN');
+    }
+    if(tab==='SIM' && (!panel.innerText.includes('260-01') || !panel.innerText.includes('11.8 dB')))throw Error('LTE');
     if(!panel.innerText.includes(value))throw Error(tab);
   }
   await click('SMS #4');

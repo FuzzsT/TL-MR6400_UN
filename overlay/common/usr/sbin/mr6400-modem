@@ -19,9 +19,21 @@ help="$(uqmi --help 2>&1 || true)"
 printf 'QMI device: %s\n' "$dev"
 for query in get-capabilities get-signal-info get-serving-system get-lte-cphy-ca-info get-cell-location-info; do
   printf '\n=== %s ===\n' "$query"
-  if ! printf '%s\n' "$help" | grep -q -- "--$query"; then echo 'Unsupported by installed uqmi'; continue; fi
-  if ! uqmi -d "$dev" -t 2000 "--$query" 2>&1; then
-    echo 'Query failed/timed out; no modem settings changed.'
+  case "$help" in *"--$query"*) ;; *) echo 'Unsupported by installed uqmi'; continue;; esac
+  if data="$(uqmi -d "$dev" -t 2000 "--$query" 2>&1)"; then
+    if [ "$query" = get-serving-system ]; then
+      case "$data" in
+        *'"plmn_mcc": 260,'*'"plmn_mnc": 1,'*)
+          printf '%s\n' "$data" | sed 's/"plmn_description": ".*"/"plmn_description": "Plus (Polkomtel, 260-01)"/'
+          continue;;
+      esac
+    fi
+    printf '%s\n' "$data"
+  else
+    case "$query:$data" in
+      get-lte-cphy-ca-info:*'Invalid QMI command'*) echo 'Modem nie obsługuje odczytu CA przez QMI. Stan agregacji nieznany.';;
+      *) printf '%s\n' "$data" 'Query failed/timed out; no modem settings changed.';;
+    esac
   fi
 done
 printf '\nBand/CA reports depend on modem firmware and carrier; this tool does not write masks.\n'

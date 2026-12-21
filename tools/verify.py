@@ -39,7 +39,7 @@ def check_packages(names, variant):
     require(variant in {"lowram-fastboot", "luci-lite", "lowram-headless"}, "Unknown variant")
     require(REQ <= names, "Missing packages: "+str(REQ-names))
     if variant != "lowram-headless":
-        require({"luci-base","luci-proto-qmi","uhttpd","rpcd","luci-app-ddns","ddns-scripts-noip","ddns-scripts","ca-bundle"} <= names, "Missing GUI dependencies")
+        require({"luci-base","luci-proto-qmi","uhttpd","rpcd","luci-app-ddns","ddns-scripts-noip","ddns-scripts","ca-bundle","mwan3","luci-app-mwan3"} <= names, "Missing GUI dependencies")
         require("luci-app-package-manager" not in names, "Unexpected package UI")
         if variant == "luci-lite":
             require({"luci-i18n-base-pl","luci-i18n-ddns-pl"} <= names, "Missing Polish translations")
