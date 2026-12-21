@@ -58,6 +58,11 @@ def validate(out, fwtool, variant, common, luci, gui):
     root=inspect(a,0)
     root2=inspect(b,PRE)
     require(root==root2,"TFTP/sysupgrade rootfs mismatch")
+    # Compare the declared kernel payload, not trailing metadata or padding.
+    ko,kl=struct.unpack_from(">2I",a,0x74)
+    ko2,kl2=struct.unpack_from(">2I",b,PRE+0x74)
+    require((ko,kl)==(ko2,kl2),"TFTP/sysupgrade kernel layout mismatch")
+    require(a[ko:ko+kl]==b[PRE+ko2:PRE+ko2+kl2],"TFTP/sysupgrade kernel mismatch")
     with tempfile.TemporaryDirectory() as work:
         tmp=pathlib.Path(work)
         meta=tmp/"metadata.json"
