@@ -72,3 +72,14 @@ Nowe profile szukają sieci po SSID na automatycznym kanale. W przypadku wielu p
 W Prostym panelu sprawdź „Połączenie urządzeń” i uruchom „Sprawdź internet”. Wyniki dotyczą samego MR6400. Na komputerze sprawdź też adres, bramę i DNS poleceniem ipconfig /all.
 
 Jeśli WDS nie przepuszcza ruchu, połącz komputer kablem z LAN MR6400, odłącz ewentualny kabel między routerami i wybierz Setup → Router • internet z Wi-Fi (WISP). Przy profilu utworzonym przez kreator zaznaczone będzie użycie zapisanej sieci. Dla głównego routera 192.168.1.1/24 możesz użyć 192.168.2.1/24 na MR6400. WISP uruchamia własny DHCP i NAT. Wybierz zwykłe Zapisz i zastosuj, odnów połączenie komputera i potwierdź zmianę pod nowym adresem. Sprawdź dzierżawę mrwifi i bramę. Jeżeli potrzebujesz jednej podsieci bez WDS, użyj AP LAN do LAN.
+
+## SMS i instalacja eSIM
+
+SMS pokazuje obie pamięci kolejno. Po zaakceptowaniu odpowiedzi przez modem panel zachowuje otwartą wiadomość, aktualizuje listy i pokazuje lokalną kopię w sekcji Wysłane. Kolejne przychodzące SMS-y sprawdzisz przez Odśwież obie pamięci. Do 20 kopii z panelu jest przechowywanych w RAM routera do restartu lub wyczyszczenia przez administratora. Nie stanowią potwierdzenia doręczenia.
+
+TL-MR6400 V7 ma slot Nano-SIM. Instalacja wymaga zgodnej wymiennej eUICC, modemu udostępniającego operacje eUICC przez QMI, połączenia z internetem i kodu od operatora. Zwykła karta SIM nie wystarczy. Funkcja eksperymentalna.
+
+1. W SIM wybierz Sprawdź eUICC. Jeśli test nie wykrywa karty, nie zużywaj kodu aktywacyjnego.
+2. Połącz się przez SSH z aktualnym adresem LAN routera. Uruchom mr6400-esim check, następnie mr6400-esim install.
+3. Podaj pełny ciąg LPA z kodu QR w ukrytym polu terminala. Potwierdź przez TAK. Nie przesyłaj kodu w logach. Podczas pobierania administratorzy z dostępem do listy procesów mogą zobaczyć argumenty lpac.
+4. Sprawdź lpac profile list. Instalator nie przełącza profili. Aktywacja przez lpac profile enable ICCID może odłączyć dotychczasowe LTE, więc pracuj przez LAN. Jeśli operator wymaga dodatkowego kodu potwierdzenia, skorzystaj z narzędzia operatora.

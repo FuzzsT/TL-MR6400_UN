@@ -8,7 +8,7 @@
 
 const methods = {};
 for (const [method, params] of Object.entries({
-  carrier: [], signal: [], probe: [], reconnect: [], dnsLocal: [], dnsPublic: [], inbox: ['store'], message: ['store','id'], send: ['number','body']
+  carrier: [], signal: [], sent: [], clearSent: [], euicc: [], probe: [], reconnect: [], dnsLocal: [], dnsPublic: [], inbox: ['store'], message: ['store','id'], send: ['number','body']
 })) methods[method] = rpc.declare({ object: 'mr6400', method, params, reject: true });
 
 async function request(method, ...args) {
@@ -391,7 +391,7 @@ return baseclass.extend({
         return;
       }
       if (tab === 'SMS') {
-        const list = node('div'), preview = node('p');
+        const list = node('div'), modemList=node('div'), sentList=node('div'), detail=node('div'), preview = node('p');
         const to = node('label','Numer odbiorcy'), content = node('label','Wiadomość');
         to.append(number);
         content.append(body);
@@ -416,23 +416,39 @@ return baseclass.extend({
             receipt.textContent = 'Modem przyjął SMS. Doręczenie nie jest potwierdzone.';
             if (simplify(body.value) === msg) body.value = '';
             body.oninput();
+            if (result.saved===false) receipt.textContent+=' Nie zapisano kopii.';
+            await historyList();
+            if (revision===current) await refreshInbox();
           } catch (e) {
             receipt.textContent = 'Brak potwierdzenia. Przed kolejną próbą sprawdź stan wysyłki. '+e.message;
           } finally { sending = false; }
         });
-        let generation = 0;
-        async function inbox(store) {
-          const ticket = ++generation;
-          list.replaceChildren(node('p','Pobieranie…'));
+        let generation=0, selected=0;
+        async function historyList() {
+          try {
+            const {records}=await request('sent');
+            const entries=(records || '').split('\n').filter(Boolean).reverse();
+            sentList.replaceChildren(node('p',entries.length?'Ostatnie odpowiedzi i nowe SMS-y':'Brak wysłanych wiadomości.'));
+            for (const line of entries) {
+              const [time,to,text]=line.split('|');
+              sentList.append(row('Do',to),node('small',new Date(Number(time)*1000).toLocaleString('pl-PL')),node('p',text));
+            }
+          } catch(e) { sentList.textContent='Nie można odczytać historii. '+e.message; }
+        }
+        async function refreshInbox() {
+          const ticket=++generation;
+          await inbox('sim',list,ticket);
+          if (ticket===generation && revision===current) await inbox('me',modemList,ticket);
+        }
+        async function inbox(store,list,ticket) {
+          const label=store==='sim'?'SIM':'Modem';
+          list.replaceChildren(node('p',label+' • pobieranie…'));
           try {
             const ids = await request('inbox',store);
             if (!Array.isArray(ids)) throw new Error('Brak listy SMS.');
             if (generation !== ticket) return;
             list.replaceChildren(node('p',(store==='sim'?'SIM':'Modem')+' • Wiadomości: '+ids.length));
-            const detail = node('div');
-            list.append(detail);
-            let selected = 0;
-            for (const id of ids.reverse()) list.append(button('SMS #'+id,async()=>{
+            for (const id of ids.reverse()) list.append(button(label+' • SMS #'+id,async()=>{
               const token = ++selected;
               detail.replaceChildren(node('p','Odczyt…'));
               try {
@@ -444,12 +460,17 @@ return baseclass.extend({
                 if (m.sender) detail.append(button('Odpowiedz',()=>{ number.value=m.sender; body.focus(); }));
               } catch(e) { if (token===selected) detail.textContent=e.message; }
             }));
-          } catch(e) { if (generation===ticket) list.textContent=e.message; }
+          } catch(e) { if (generation===ticket) list.textContent=label+' • '+e.message; }
         }
-        page.replaceChildren(grid(card('Skrzynka SMS',node('p','Wybierz pamięć, aby odświeżyć wiadomości.'),
-          button('Karta SIM',()=>inbox('sim')),button('Modem',()=>inbox('me')),list),
-          card('Nowy SMS',to,content,preview,send,receipt)));
-        await inbox('sim');
+        page.replaceChildren(grid(card('Odebrane',button('Odśwież obie pamięci',refreshInbox),detail,list,modemList),
+          card('Nowy SMS',to,content,preview,send,receipt),
+          card('Wysłane',node('p','Do 20 wiadomości wysłanych przez panel. Historia znika po restarcie routera.'),sentList,
+            button('Wyczyść wysłane',async()=>{
+              if (!window.confirm('Usunąć lokalne kopie wysłanych SMS-ów?')) return;
+              try { await request('clearSent'); await historyList(); }
+              catch(e) { sentList.textContent=e.message; }
+            }))));
+        await Promise.all([historyList(),refreshInbox()]);
         return;
       }
       page.replaceChildren(grid(card('Odczyt danych…')));
@@ -460,7 +481,15 @@ return baseclass.extend({
           const nets = (await network.getNetworks()).filter(n=>n.getProtocol()==='qmi');
           const info = card('Karta SIM i LTE',refresh,button('Skrzynka SMS',()=>show('SMS')));
           if (current !== revision) return;
-          page.replaceChildren(grid(info,...nets.map(traffic),card('Dane komórkowe',
+          const chip=node('p','Wymaga zgodnej karty eUICC w slocie Nano-SIM oraz obsługi przez modem.');
+          const esim=card('eSIM',chip,button('Sprawdź eUICC',async()=>{
+            chip.textContent='Sprawdzam dostęp do karty…';
+            try {
+              const r=await request('euicc');
+              chip.textContent=r.ready?'Wykryto eUICC. Połącz się przez SSH z routerem i uruchom mr6400-esim install. Wprowadź kod LPA od operatora w terminalu.':'Brak potwierdzenia eUICC. Sprawdź kartę, PIN oraz obsługę QMI. Jeśli modem był zajęty, ponów test.';
+            } catch(e) { chip.textContent=e.message; }
+          }),node('p','Instalacja wymaga internetu. Kod aktywacyjny podaj wyłącznie w sesji SSH.'));
+          page.replaceChildren(grid(info,esim,...nets.map(traffic),card('Dane komórkowe',
             node('p','Liczniki dotyczą interfejsu od uruchomienia. Skonfiguruj QMI i APN swojego operatora.'),
             link('Ustawienia interfejsów ↗','network/network'))));
           try {

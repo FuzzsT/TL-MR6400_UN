@@ -28,7 +28,9 @@
           "inbox",
           "message",
           "dnsLocal",
-          "dnsPublic"
+          "dnsPublic",
+          "sent",
+          "euicc"
         ]
       }
     },
@@ -36,7 +38,8 @@
       "ubus": {
         "mr6400": [
           "send",
-          "reconnect"
+          "reconnect",
+          "clearSent"
         ]
       }
     }

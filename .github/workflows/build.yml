@@ -53,6 +53,7 @@ jobs:
           python3 tools/test_panel.py
           sh -n overlay/luci/etc/init.d/mr6400-reconnect
           python3 tools/test_reconnect.py
+          sh -n overlay/luci/usr/sbin/mr6400-esim
           python3 tools/test_rpc.py
           python3 tools/test_modem.py
           python3 tools/test_verify.py
@@ -103,7 +104,7 @@ jobs:
           cp -a overlay/common/. staging/
           packages=''
           if [ "$VARIANT" != lowram-headless ]; then
-            packages='luci-light luci-proto-qmi uhttpd rpcd luci-app-ddns ddns-scripts-noip ca-bundle mwan3 luci-app-mwan3 wpa-cli'
+            packages='luci-light luci-proto-qmi uhttpd rpcd luci-app-ddns ddns-scripts-noip ca-bundle mwan3 luci-app-mwan3 wpa-cli lpac'
             mkdir -p staging/etc/uci-defaults
             cp overlay/gui/95-mr6400-gui staging/etc/uci-defaults/
             mkdir -p staging/www

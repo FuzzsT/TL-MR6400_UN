@@ -2,7 +2,7 @@
 # rpcd exec plugin. Methods are authorised separately by rpcd.
 export LC_ALL=C
 if [ "$1" = list ]; then
-    echo '{"signal":{},"carrier":{},"inbox":{"store":""},"message":{"store":"","id":""},"send":{"number":"","body":""},"probe":{},"reconnect":{},"dnsLocal":{},"dnsPublic":{}}'
+    echo '{"signal":{},"carrier":{},"inbox":{"store":""},"message":{"store":"","id":""},"send":{"number":"","body":""},"sent":{},"clearSent":{},"euicc":{},"probe":{},"reconnect":{},"dnsLocal":{},"dnsPublic":{}}'
     exit 0
 fi
 [ "$1" = call ] || exit 1
@@ -26,10 +26,25 @@ valid_sms() {
 # END validation
 
 case "$2" in
-    inbox|message|send|reconnect)
+    inbox|message|send|reconnect|sent|clearSent|euicc)
         grep -q '^root:[^!:*][^:]*:' /etc/shadow || fail password;;
 esac
 case "$2" in
+    euicc)
+        if /usr/sbin/mr6400-esim check >/dev/null 2>&1; then
+            echo '{"ready":true}'
+        else
+            echo '{"ready":false}'
+        fi
+        exit 0;;
+    sent)
+        json_add_string records "$(cat /var/run/mr6400-sent 2>/dev/null)"
+        json_dump
+        exit 0;;
+    clearSent)
+        rm -f /var/run/mr6400-sent || fail storage
+        echo '{"ok":true}'
+        exit 0;;
     dnsLocal|dnsPublic)
         server=127.0.0.1
         [ "$2" != dnsPublic ] || server=1.1.1.1
@@ -79,7 +94,14 @@ case "$1" in
     message) data=$(query --storage "$store" --get-message "$id") || fail qmi;;
     send)
         query --send-message-target "$number" --send-message "$body" >/dev/null || fail uncertain
-        echo '{"ok":true}'
+        umask 077
+        file=/var/run/mr6400-sent
+        if { tail -n 19 "$file" 2>/dev/null; printf '%s|%s|%s\n' "$(date +%s)" "$number" "$body"; } > "$file.new" && mv "$file.new" "$file"; then
+            echo '{"ok":true}'
+        else
+            rm -f "$file.new"
+            echo '{"ok":true,"saved":false}'
+        fi
         exit 0;;
 esac
 json_add_string data "$data"

@@ -2,7 +2,7 @@
 import subprocess,tempfile,pathlib
 src=pathlib.Path('overlay/luci/usr/libexec/rpcd/mr6400').read_text()
 with tempfile.TemporaryDirectory() as tmp:
- src=src.replace('/tmp/mr6400-modem-query.lock',tmp+'/lock').replace('/dev/cdc-wdm[0-9]*','/dev/null').replace('/etc/shadow',tmp+'/shadow')
+ src=src.replace('/var/run/mr6400-sent',tmp+'/sent').replace('/tmp/mr6400-modem-query.lock',tmp+'/lock').replace('/dev/cdc-wdm[0-9]*','/dev/null').replace('/etc/shadow',tmp+'/shadow')
  src=src.replace('. /usr/share/libubox/jshn.sh','''
  timeout(){
    echo 'Server: 127.0.0.1'
@@ -41,3 +41,11 @@ with tempfile.TemporaryDirectory() as tmp:
   "-d /dev/null -s -t 3000 --storage me --get-message 42",
   "-d /dev/null -s -t 3000 --send-message-target +48123456789 --send-message hello there",
  ]
+ assert '+48123456789|hello there' in run('sent')
+ assert pathlib.Path(tmp,'sent').stat().st_mode & 0o777 == 0o600
+ for i in range(22):
+  assert run('send',number='123',body='sample '+str(i))=='{"ok":true}'
+ assert len(pathlib.Path(tmp,'sent').read_text().splitlines())==20
+ assert 'hello there' not in run('sent')
+ assert run('clearSent')=='{"ok":true}'
+ assert not pathlib.Path(tmp,'sent').exists()

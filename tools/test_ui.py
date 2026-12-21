@@ -29,6 +29,8 @@ const radio={isUp:()=>true,getWifiNetworks:async()=>[],getName:()=>'radio0',getS
   {ssid:'Open',signal:-79,channel:1,bssid:'00:11:22:33:44:56',encryption:{}}]};
 const network={getWifiDevices:async()=>[radio],flushCache:()=>{},getWANNetworks:()=>[net],getWAN6Networks:()=>[],getNetworks:()=>[net]};
 const rpc={declare:({method})=>async(...args)=>{
+  if(method==='euicc')return {ready:true};
+  if(method==='sent')return {records:sent.length?'1234567890|+48123456789|Zazolc':''};
   if(method.startsWith('dns'))return {ok:method==='dnsPublic'};
  if(method==='send'){sent.push(args);return {ok:true}}
   return {data:JSON.stringify(({inbox:[4],message:{sender:'+48123456789',text:'<img src=x>'},carrier:{registration:'registered',plmn_mcc:260,plmn_mnc:1,plmn_description:'Pv}'},signal:{rsrp:-88,snr:11.800000000000001}})[method])}
@@ -91,7 +93,8 @@ async function click(title) {
     if(tab==='SIM' && (!panel.innerText.includes('260-01') || !panel.innerText.includes('11.8 dB')))throw Error('LTE');
     if(!panel.innerText.includes(value))throw Error(tab);
   }
-  await click('SMS #4');
+  if(!panel.innerText.includes('Modem • SMS #4'))throw Error('modem inbox');
+  await click('SIM • SMS #4');
   if(panel.querySelector('img'))throw Error('unsafe HTML');
   await click('Odpowiedz');
   panel.querySelector('textarea').value='Zażółć';
@@ -101,6 +104,10 @@ async function click(title) {
   window.confirm=()=>true;
   await click('Wyślij SMS');
   if(JSON.stringify(sent)!==JSON.stringify([['+48123456789','Zazolc']]))throw Error('send');
+  if(!panel.innerText.includes('Zazolc') || !panel.innerText.includes('<img src=x>'))throw Error('conversation');
+  await click('SIM');
+  await click('Sprawdź eUICC');
+  if(!panel.innerText.includes('mr6400-esim install'))throw Error('esim');
   document.body.textContent='PASS';
 })().catch(e=>{document.body.textContent=String(e)});
 </script>"""

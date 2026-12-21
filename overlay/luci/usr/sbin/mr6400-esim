@@ -1,0 +1,33 @@
+#!/bin/sh
+# Local terminal only. Do not print or persist the activation code or EID.
+set -eu
+umask 077
+case "${1:-}" in check|install) ;; *) echo 'mr6400-esim check | install'; exit 2;; esac
+lock=/tmp/mr6400-modem-query.lock
+mkdir "$lock" 2>/dev/null || { echo 'Modem zajęty.'; exit 1; }
+trap 'rmdir "$lock"' EXIT
+trap 'exit 1' INT TERM HUP
+export LPAC_APDU=uqmi LPAC_QMI_DEV=/dev/cdc-wdm0 LPAC_HTTP=curl
+unset LIBEUICC_DEBUG_APDU LIBEUICC_DEBUG_HTTP LPAC_QMI_DEBUG
+probe() {
+    timeout 6 /usr/lib/lpac chip info 2>/dev/null |
+        jsonfilter -e '@.payload.data.eidValue' 2>/dev/null | grep -Eq '^[0-9]{32}$'
+}
+probe || { echo 'Nie potwierdzono eUICC. Sprawdź kartę, blokadę PIN i obsługę QMI.'; exit 1; }
+echo 'Modem udostępnia eUICC.'
+[ "$1" = install ] || exit 0
+[ -t 0 ] || exit 2
+printf 'Wprowadź pełny kod LPA:1$… od operatora (ukryty): '
+IFS= read -rs code
+printf '\n'
+case "$code" in 'LPA:1$'?*'$'?*) ;; *) echo 'Nieprawidłowy format kodu.'; exit 2;; esac
+[ "${#code}" -le 1024 ] || exit 2
+printf 'Pobrać i zainstalować profil bez przełączania? Wpisz TAK: '
+read -r answer
+[ "$answer" = TAK ] || exit 0
+if /usr/lib/lpac profile download -a "$code" >/dev/null 2>&1; then
+    echo 'Polecenie zakończone. Sprawdź profil przez lpac profile list przed jego włączeniem.'
+else
+    echo 'Brak potwierdzenia. Sprawdź lpac profile list i status kodu u operatora przed ponowieniem.'
+    exit 1
+fi
