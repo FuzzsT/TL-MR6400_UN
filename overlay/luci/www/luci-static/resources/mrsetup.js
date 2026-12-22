@@ -230,7 +230,18 @@ return baseclass.extend({
         write('dhcp','lan',{[k]:value==='absent'?null:value});
       }
     }
-    if (mode==='wisp') write('dhcp','lan',{ignore:'0'});
+    if (mode==='wisp' || mode==='sim') {
+      write('dhcp','lan',{ignore:'0'});
+      // Enable only a single saved, secured LAN AP; leave guest and open networks alone.
+      const aps=uci.sections('wireless','wifi-iface').filter(s=>s.mode==='ap' &&
+        s.device==='radio0' && list(s.network).length===1 && list(s.network)[0]==='lan');
+      const local=aps.length===1 ? aps[0] : null;
+      if (local && local.ssid && ['psk2','psk2+ccmp','sae','sae-mixed'].includes(local.encryption) &&
+          typeof local.key==='string' && (/^[\x20-\x7e]{8,63}$/.test(local.key) || /^[a-f0-9]{64}$/i.test(local.key))) {
+        write('wireless',local['.name'],{disabled:'0'});
+        write('wireless','radio0',{disabled:'0'});
+      }
+    }
     write('mrsetup','main',{mode});
   }
 });
