@@ -246,7 +246,15 @@ async function settings(tab) {
     reuseLabel.append(node('p','Kreator wyłączy dotychczasowy profil klienta i skopiuje jego dane do numerowanego profilu Wi-Fi. Oryginał pozostanie w Wireless.'));
   reuseLabel.prepend(reuse);
   const credentials=node('div');
-  reuse.onchange=()=>{credentials.hidden=reuse.checked;};
+  const profile=node('select'), profileLabel=node('label','Zapisane profile Wi-Fi');
+  profile.setAttribute('aria-label','Zapisane profile Wi-Fi');
+  profile.add(new Option('Wybierz zapisany profil lub skanuj',''));
+  if (!dns) for (const p of uci.sections('wireless','mrprofile'))
+    if (/^wifi[1-9][0-9]*$/.test(p.network) && p.ssid)
+      profile.add(new Option(p.network+' • '+p.ssid,p.network));
+  profileLabel.append(profile);
+  reuse.onchange=()=>{if(reuse.checked) profile.value=''; credentials.hidden=reuse.checked || !!profile.value;};
+  profile.onchange=()=>{if(profile.value) reuse.checked=false; credentials.hidden=reuse.checked || !!profile.value;};
   let results=[];
   const scan=button('Skanuj Wi-Fi',async()=>{
     results=[];
@@ -266,7 +274,7 @@ async function settings(tab) {
   const lock=node('input'), lockLabel=node('label','Połącz tylko z tym punktem (BSSID)');
   lock.type='checkbox';
   lockLabel.prepend(lock);
-  wifi.append(reuseLabel,credentials);
+  wifi.append(profileLabel,reuseLabel,credentials);
   credentials.append(scan,scanStatus,found,password.field,lockLabel,node('p','Domyślnie router szuka zapisanej sieci na wszystkich dostępnych kanałach. Blokadę zaznacz tylko wtedy, gdy chcesz używać konkretnego punktu.'));
 
   let previous='';
@@ -277,6 +285,8 @@ async function settings(tab) {
     if (m==='wisp' && previous!=='wisp') ip.control.value='192.168.2.1';
     if (previous==='wisp' && m!=='wisp') ip.control.value='192.168.1.220';
     previous=m;
+    profileLabel.hidden=m!=='wisp' || profile.options.length<=1;
+    if(m!=='wisp') profile.value='';
     reuseLabel.hidden=!(m==='wisp' && savedSta?.ssid);
     reuse.checked=!reuseLabel.hidden;
     reuse.onchange();
@@ -293,7 +303,7 @@ async function settings(tab) {
       else {
         if (!address.hidden && !window.confirm('Zmiana adresu LAN na '+ip.control.value+'. Sprawdź adres i połączenie kablowe. Przejść do podglądu?')) return;
         mrsetup.mode(select.value,apn.value.trim(),{ip:ip.control.value.trim(),gateway:gateway.control.value.trim(),
-          reuse:reuse.checked,bss:results[found.value],lock:lock.checked,key:password.control.value});
+          profile:select.value==='wisp' ? profile.value : '',reuse:reuse.checked,bss:results[found.value],lock:lock.checked,key:password.control.value});
         password.control.value='';
       }
       await uci.save();
