@@ -6,6 +6,10 @@ set -eu
 /etc/init.d/mr6400-reconnect enable
 /etc/init.d/uhttpd enable
 
+# Rebuild LuCI dispatcher caches after firmware upgrades.
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.*
+rm -rf /tmp/luci-modulecache
+
 # Wi-Fi only on a pristine OpenWrt 2.4 GHz AP. Never enable an open network.
 ap=wireless.default_radio0
 [ "$(uci -q get wireless.radio0.band)" = 2g ] || exit 0
