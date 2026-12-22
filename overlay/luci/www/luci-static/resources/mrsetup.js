@@ -52,8 +52,8 @@ function checkLink(mode,opt,lan,zone) {
         !(mode==='wisp' && opt.reuse && station()?.['.name']===s['.name'] && !isWireless(prev))) ||
       (!isWireless(prev) && uci.get('wireless','mr_uplink')))
     throw Error('Sprawdź radio0 i istniejące połączenia klienta Wi-Fi.');
-  if (mode==='wisp' && (!zone || zone.masq!=='1' || (prev!=='wisp' && uci.get('network','mrwifi'))))
-    throw Error('Sprawdź NAT strefy WAN i interfejs mrwifi.');
+  if (mode==='wisp' && (!zone || (prev!=='wisp' && uci.get('network','mrwifi'))))
+    throw Error('Sprawdź strefę WAN i interfejs mrwifi.');
   if (opt.reuse) {
     const saved=station();
     if (mode!=='wisp' || saved?.mode!=='sta' || saved.device!=='radio0' ||
@@ -92,9 +92,14 @@ function configureLink(mode,opt,zone) {
   if (mode==='wisp') {
     if (!uci.get('network','mrwifi')) uci.add('network','interface','mrwifi');
     write('network','mrwifi',{proto:'dhcp',auto:'1',peerdns:'1',defaultroute:'1',metric:'10',disabled:null});
-    write('firewall',zone['.name'],{mtu_fix:'1',network:[...new Set([...list(zone.network),'mrwifi'])]});
+    write('firewall',zone['.name'],{masq:'1',mtu_fix:'1',network:[...new Set([...list(zone.network),'mrwifi'])]});
+    if (!uci.sections('firewall','forwarding').some(f=>f.src==='lan' && f.dest==='wan' && f.enabled!=='0')) {
+      if (!uci.get('firewall','mr_wisp_forward')) uci.add('firewall','forwarding','mr_wisp_forward');
+      write('firewall','mr_wisp_forward',{src:'lan',dest:'wan',enabled:'1'});
+    }
   } else if (prev==='wisp') {
     uci.remove('network','mrwifi');
+    if (uci.get('firewall','mr_wisp_forward')) uci.remove('firewall','mr_wisp_forward');
     if (zone) write('firewall',zone['.name'],{network:list(zone.network).filter(n=>n!=='mrwifi')});
   }
   if (isWireless(mode)) {
