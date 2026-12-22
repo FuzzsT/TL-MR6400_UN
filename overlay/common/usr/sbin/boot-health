@@ -66,3 +66,19 @@ if [ "${1:-}" = "--lan-test" ]; then
         printf 'No IPv4 default gateway found\n'
     fi
 fi
+
+if [ "${1:-}" = "--lan-test" ]; then
+    printf '\n=== DNS resolver probe ===\n'
+    if command -v timeout >/dev/null 2>&1 && command -v nslookup >/dev/null 2>&1; then
+        read -r start idle < /proc/uptime
+        if timeout 5 nslookup example.com; then
+            printf 'dns_probe=success\n'
+        else
+            printf 'dns_probe=failed_or_timeout\n'
+        fi
+        read -r end idle < /proc/uptime
+        awk -v start="$start" -v end="$end" 'BEGIN {printf "dns_elapsed_ms=%.0f\n", (end-start)*1000}'
+    else
+        printf 'dns_probe=unavailable\n'
+    fi
+fi
