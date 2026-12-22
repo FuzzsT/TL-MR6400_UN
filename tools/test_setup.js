@@ -205,3 +205,13 @@ console.log('Secure local AP activation OK');
  assert.equal(db.network.wifi2.auto,'0');
  assert.equal(db.network.wifi3,undefined);
  console.log('Multiple Wi-Fi profiles OK');
+
+// Reserved firewall names must not be captured by a new uplink.
+reset();
+db.firewall.guest={'.type':'zone',name:'guest',network:['wifi1']};
+setup.mode('wisp','',{...bridge(),ip:'192.168.2.1'});
+assert.equal(db.wireless.mr_uplink.network,'wifi2');
+assert.equal(db.network.wifi1,undefined);
+assert.deepEqual(db.firewall.guest.network,['wifi1']);
+assert.ok(db.firewall.zone.network.includes('wifi2'));
+console.log('Reserved firewall names OK');
