@@ -243,7 +243,7 @@ async function settings(tab) {
   const reuse=node('input'), reuseLabel=node('label',' Użyj zapisanej sieci • '+(savedSta?.ssid || ''));
   reuse.type='checkbox';
   if (savedSta && savedSta['.name']!=='mr_uplink')
-    reuseLabel.append(node('p','Kreator wyłączy dotychczasowy profil klienta i skopiuje jego dane do mrwifi. Oryginał pozostanie w Wireless.'));
+    reuseLabel.append(node('p','Kreator wyłączy dotychczasowy profil klienta i skopiuje jego dane do numerowanego profilu Wi-Fi. Oryginał pozostanie w Wireless.'));
   reuseLabel.prepend(reuse);
   const credentials=node('div');
   reuse.onchange=()=>{credentials.hidden=reuse.checked;};
@@ -495,7 +495,8 @@ return baseclass.extend({
             if(mode==='wds') checks.append(node('p','Samo połączenie z Wi-Fi nie potwierdza działania mostu WDS. Gdy LAN i Wi-Fi nie mają internetu, wybierz WISP z zapisaną siecią w osobnej podsieci.'),link('Zmień tryb pracy ↗','status/mrsetup'));
           }
           if (mode==='wisp') {
-            const uplink=(await network.getNetworks()).find(n=>n.getName()==='mrwifi');
+            const activeWifi=uci.get('wireless','mr_uplink','network') || 'mrwifi';
+            const uplink=(await network.getNetworks()).find(n=>n.getName()===activeWifi);
             const ip=uplink?.getIPAddr();
             checks.append(row('Adres z głównego routera',ip || 'Brak dzierżawy DHCP'),row('Brama Wi-Fi',uplink?.getGatewayAddr()));
             const localIP=String(uci.get('network','lan','ipaddr')||'');
@@ -503,8 +504,8 @@ return baseclass.extend({
               checks.append(node('p','Konflikt podsieci /24. Wybierz inny adres LAN w Setup.'));
             const wan=uci.sections('firewall','zone').find(z=>z.name==='wan');
             const forward=uci.sections('firewall','forwarding').some(f=>f.src==='lan' && f.dest==='wan' && f.enabled!=='0');
-            if (!forward || wan?.masq!=='1' || !names(wan?.network).includes('mrwifi'))
-              checks.append(node('p','Sprawdź przekazywanie LAN → WAN, NAT i przypisanie mrwifi do WAN.'),link('Zapora ↗','network/firewall'));
+            if (!forward || wan?.masq!=='1' || !names(wan?.network).includes(activeWifi))
+              checks.append(node('p','Sprawdź przekazywanie LAN → WAN, NAT i przypisanie aktywnego Wi-Fi do WAN.'),link('Zapora ↗','network/firewall'));
           }
           if (current!==revision) return;
           page.replaceChildren(grid(card('Internet',row('Trasa WAN',nets.some(n=>n.isUp())?'Aktywna':'Brak aktywnej trasy'),
