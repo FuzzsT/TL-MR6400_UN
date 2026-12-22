@@ -1,0 +1,10 @@
+#!/bin/sh
+# Pure decision helper: never changes network configuration.
+[ "$#" -eq 4 ] || exit 2
+[ "$1" = 1 ] && [ "$2" = wisp ] || { echo idle; exit 0; }
+case "$3" in 0|1|2) ;; *) exit 2 ;; esac
+case "$4" in
+  1) echo 'wait 0' ;;
+  0) if [ "$3" = 2 ]; then echo switch; else echo "wait $(($3 + 1))"; fi ;;
+  *) exit 2 ;;
+esac
