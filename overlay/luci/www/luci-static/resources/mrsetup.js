@@ -84,6 +84,25 @@ function configureLink(mode,opt,zone) {
       write('network','lan',{[k]:v==='absent'?null:v});
     }
   }
+  // Only move an explicitly configured standalone WAN Ethernet device.
+  // Never guess switch VLAN numbering or modify a shared CPU interface.
+  const allPorts=mode==='wisp' || mode==='sim';
+  const hadPorts=prev==='wisp' || prev==='sim';
+  const lanDevice=uci.get('network','lan','device');
+  const wanDevice=uci.get('network','wan','device');
+  if (allPorts && !hadPorts && wanDevice && /^wan$|^eth[0-9]+[.][0-9]+$/.test(wanDevice)) {
+    const bridge=uci.sections('network','device').find(d=>d.name===lanDevice && d.type==='bridge');
+    const ports=list(bridge?.ports);
+    if (bridge && ports.length && !ports.includes(wanDevice) &&
+        !uci.sections('network','device').some(d=>d.name!==lanDevice && list(d.ports).includes(wanDevice))) {
+      write('mrsetup','main',{extra_lan_port:wanDevice,extra_lan_bridge:lanDevice});
+      write('network',bridge['.name'],{ports:[...ports,wanDevice]});
+    }
+  } else if (!allPorts && hadPorts && read('extra_lan_port')) {
+    const bridge=uci.sections('network','device').find(d=>d.name===read('extra_lan_bridge') && d.type==='bridge');
+    if (bridge) write('network',bridge['.name'],{ports:list(bridge.ports).filter(p=>p!==read('extra_lan_port'))});
+    write('mrsetup','main',{extra_lan_port:null,extra_lan_bridge:null});
+  }
   if (mode==='wisp') {
     if (!uci.get('network','mrwifi')) uci.add('network','interface','mrwifi');
     write('network','mrwifi',{proto:'dhcp',auto:'1',peerdns:'1',defaultroute:'1',metric:'10',disabled:null});
