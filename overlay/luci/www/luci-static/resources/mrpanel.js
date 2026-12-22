@@ -312,6 +312,25 @@ async function settings(tab) {
       ui.changes.displayChanges();
     } catch(e) { status.textContent=e.message; }
   });
+  const priorities=node('div');
+  if (!dns) {
+    const saved=uci.sections('wireless','mrprofile').filter(p=>/^wifi[1-9][0-9]*$/.test(p.network));
+    if (saved.length) {
+      priorities.append(node('h3','Priorytety zapisanych sieci'),node('p','Niższa liczba = wyższy priorytet. Automatyczne przełączanie nie jest jeszcze aktywne.'));
+      for (const p of saved) {
+        const f=input(p.network+' • '+p.ssid,p.priority || '100','number');
+        f.control.min='1'; f.control.max='999'; f.control.step='1';
+        priorities.append(f.field,button('Zapisz priorytet '+p.network,async()=>{
+          try {
+            if (Object.keys(await uci.changes()).length) throw Error('Najpierw zastosuj lub wycofaj oczekujące zmiany.');
+            mrsetup.priority(p.network,Number(f.control.value));
+            await uci.save(); await ui.changes.init(); ui.changes.displayChanges();
+            status.textContent='Sprawdź i zastosuj zmiany priorytetu.';
+          } catch(e) { status.textContent=e.message; }
+        }));
+      }
+    }
+  }
   const detail = dns ? card('DNS i nazwy hostów',
     row('Serwery ręczne',L.toArray(uci.sections('dhcp','dnsmasq')[0]?.server).join(', ') || 'brak'),
     link('Zaawansowane ustawienia DNS ↗','network/dns')) :
@@ -333,7 +352,7 @@ async function settings(tab) {
         } catch(e) { result.textContent='Nie udało się wykonać testu. '+e.message; }
       }),result);
   }
-  return grid(card(dns?'Serwery DNS':'Jak ma działać router?',current,select,hint,field,address,wifi,review,status),detail);
+  return grid(card(dns?'Serwery DNS':'Jak ma działać router?',current,select,hint,field,address,wifi,review,priorities,status),detail);
 }
 
 return baseclass.extend({
