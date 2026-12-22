@@ -44,6 +44,8 @@ esac'''
             self.assertEqual(r.returncode,0,r.stderr)
             self.assertEqual(r.stdout.strip(),"staged-preview")
             self.assertFalse((root/"lock").exists())
+            self.assertEqual((root/"wireless").read_text(), "config wifi-iface mr_uplink\n")
+            self.assertEqual((root/"network").read_text(), "config interface wifi1\n")
             log = (root/"log").read_text()
             self.assertNotIn("testpassword",log)
             self.assertIn("set wireless.mr_uplink.key=\'testpassword\'", (root/"batch").read_text())
