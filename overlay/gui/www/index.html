@@ -13,7 +13,43 @@ small{font-weight:bold;letter-spacing:2px;color:#00786f}
 <header><b>TL-MR6400 V7</b><a href="/cgi-bin/luci/">Panel OpenWrt ↗</a></header>
 <main><small>4G LTE • WI-FI</small><h1>Czy uruchomić GUI?</h1>
 <p>Sprawdź połączenie, odczytaj SMS-y lub skonfiguruj sieć. Zaloguj się kontem administratora OpenWrt.</p>
-<a class="go" href="/cgi-bin/luci/admin/status/easy">Otwórz prosty panel</a>
+<a class="go" id="easy-link" href="/cgi-bin/luci/admin/status/easy">Otwórz prosty panel</a>
+<p id="panel-status" role="status" aria-live="polite"></p>
+<script>
+(function () {
+  const link = document.getElementById('easy-link');
+  const status = document.getElementById('panel-status');
+  let busy = false;
+  link.addEventListener('click', async function (event) {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+        !window.fetch || !window.AbortController) return;
+    event.preventDefault();
+    if (busy) return;
+    busy = true;
+    status.textContent = 'Sprawdzanie panelu…';
+    const controller = new AbortController();
+    const timer = setTimeout(function () { controller.abort(); }, 5000);
+    try {
+      const response = await fetch(link.href, {
+        credentials: 'same-origin', cache: 'no-store', signal: controller.signal
+      });
+      if (response.ok || response.status === 401 || response.status === 403) {
+        location.assign(link.href);
+      } else if (response.status === 404) {
+        status.textContent = 'Prosty panel niedostępny (404). Otwieranie standardowego LuCI…';
+        location.assign('/cgi-bin/luci/');
+      } else {
+        status.textContent = 'Błąd HTTP ' + response.status + '. Ponów próbę lub wybierz Panel OpenWrt.';
+      }
+    } catch (error) {
+      status.textContent = 'Brak odpowiedzi panelu. Ponów próbę lub wybierz Panel OpenWrt.';
+    } finally {
+      clearTimeout(timer);
+      busy = false;
+    }
+  });
+})();
+</script>
 <p><a href="/cgi-bin/luci/admin/status/mrsetup">Setup • Wybierz tryb pracy</a> · <a href="/cgi-bin/luci/admin/status/mrdns">DNS</a></p>
 <p>Jeśli nie chcesz otwierać panelu, zamknij tę kartę. Router będzie działać dalej.</p></main>
 </html>
