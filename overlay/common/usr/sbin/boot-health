@@ -19,3 +19,29 @@ for iface in /sys/class/net/*; do
     read -r state < "$iface/operstate" || continue
     printf '%s=%s\n' "${iface##*/}" "$state"
 done
+
+printf '\n=== LAN diagnostics ===\n'
+for iface in /sys/class/net/*; do
+    [ -d "$iface" ] || continue
+    name="${iface##*/}"
+    case "$name" in lo) continue;; esac
+    for field in carrier speed duplex mtu statistics/rx_errors statistics/tx_errors statistics/rx_dropped statistics/tx_dropped statistics/collisions bridge/stp_state bridge/forward_delay; do
+        value="$(cat "$iface/$field" 2>/dev/null)" || continue
+        printf '%s.%s=%s\n' "$name" "$field" "$value"
+    done
+    if [ -d "$iface/brif" ]; then
+        for port in "$iface"/brif/*; do
+            [ -e "$port" ] || continue
+            printf '%s.member=%s\n' "$name" "${port##*/}"
+        done
+    fi
+done
+for field in mode; do
+    value="$(uci -q get "mrsetup.main.$field")" || continue
+    printf 'mrsetup.%s=%s\n' "$field" "$value"
+done
+for field in ignore ra dhcpv6 ndp; do
+    value="$(uci -q get "dhcp.lan.$field")" || continue
+    printf 'dhcp.lan.%s=%s\n' "$field" "$value"
+done
+cat /proc/loadavg
