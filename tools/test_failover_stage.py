@@ -21,6 +21,7 @@ case "$*" in
     *get*mr_saved_wifi2.ieee80211w) exit 1 ;;
     -c*get*mr_uplink.network) echo wifi2 ;;
     *get*mr_uplink.network) echo wifi1 ;;
+    -c*batch) cat >> "$BATCH_LOG"; exit 0 ;;
     -c*set*|-c*delete*) exit 0 ;;
     *) exit 1 ;;
 esac'''
@@ -31,11 +32,13 @@ esac'''
             (root/"wireless").write_text("config wifi-iface mr_uplink\n")
             (root/"network").write_text("config interface wifi1\n")
             script = HELPER.read_text().replace("/etc/config/wireless /etc/config/network", '"$TEST_ROOT/wireless" "$TEST_ROOT/network"')
-            env = dict(os.environ, TEST_ROOT=str(root), PATH=d+":"+os.environ["PATH"], LOG=str(root/"log"))
+            env = dict(os.environ, TEST_ROOT=str(root), PATH=d+":"+os.environ["PATH"], LOG=str(root/"log"), BATCH_LOG=str(root/"batch"))
             r = subprocess.run(["sh","-c",script,"stage","wifi2"],env=env,capture_output=True,text=True,timeout=5)
             self.assertEqual(r.returncode,0,r.stderr)
             self.assertEqual(r.stdout.strip(),"staged-preview")
             log = (root/"log").read_text()
+            self.assertNotIn("testpassword",log)
+            self.assertIn("set wireless.mr_uplink.key=\'testpassword\'", (root/"batch").read_text())
             self.assertNotIn("commit",log)
             self.assertNotIn("reload",log)
             self.assertIn("network.wifi1.auto=0",log)
