@@ -1,0 +1,10 @@
+#!/bin/sh
+# Internal helper; callers must supply a trusted lock path and command.
+[ "$#" -ge 2 ] || exit 2
+lock="$1"
+shift
+umask 077
+mkdir "$lock" 2>/dev/null || exit 1
+trap 'rmdir "$lock"' EXIT
+trap 'exit 1' INT TERM
+"$@"
