@@ -41,3 +41,19 @@ with tempfile.TemporaryDirectory() as tmp:
   "-d /dev/null -s -t 3000 --storage me --get-message 42",
   "-d /dev/null -s -t 3000 --send-message-target +48123456789 --send-message hello there",
  ]
+
+# HTTP success alone must not classify a captive portal as online.
+probe=pathlib.Path('overlay/luci/usr/libexec/rpcd/mr6400').read_text().split('    probe)',1)[1].split('exit 0;;',1)[0]
+import json
+for status,expected in [('204',True),('200',False),('302',False),('000',False)]:
+ mock='''
+ping(){ return 1; }
+timeout(){ shift; "$@"; }
+wget(){
+  [ "$STATUS" != 000 ] || return 1
+  printf '  HTTP/1.1 %s Test\\n' "$STATUS" >&2
+  return 0
+}
+'''
+ result=subprocess.run(['sh','-c',mock+probe],env={'STATUS':status},text=True,capture_output=True,check=True)
+ assert json.loads(result.stdout)['ok'] is expected,(status,result.stdout)
