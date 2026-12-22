@@ -103,18 +103,35 @@ function configureLink(mode,opt,zone) {
     if (bridge) write('network',bridge['.name'],{ports:list(bridge.ports).filter(p=>p!==read('extra_lan_port'))});
     write('mrsetup','main',{extra_lan_port:null,extra_lan_bridge:null});
   }
+  let uplink;
+  const profiles=uci.sections('wireless','mrprofile');
   if (mode==='wisp') {
-    if (!uci.get('network','mrwifi')) uci.add('network','interface','mrwifi');
-    write('network','mrwifi',{proto:'dhcp',auto:'1',peerdns:'1',defaultroute:'1',metric:'10',disabled:null});
-    write('firewall',zone['.name'],{masq:'1',mtu_fix:'1',network:[...new Set([...list(zone.network),'mrwifi'])]});
+    const saved=opt.reuse ? station() : null;
+    const ssid=saved?.ssid || opt.bss.ssid;
+    const existing=profiles.find(p=>p.ssid===ssid);
+    if (existing) uplink=existing.network;
+    else {
+      let n=1;
+      while (uci.get('network','wifi'+n) || uci.get('wireless','mr_saved_wifi'+n)) n++;
+      uplink='wifi'+n;
+      uci.add('network','interface',uplink);
+      uci.add('wireless','mrprofile','mr_saved_'+uplink);
+    }
+    write('wireless','mr_saved_'+uplink,{network:uplink,ssid,key:saved?.key || opt.key,
+      encryption:saved?.encryption || 'psk2',ieee80211w:saved?.ieee80211w});
+    for (const p of profiles) if (p.network!==uplink) write('network',p.network,{auto:'0'});
+    if (prev==='wisp' && uci.get('network','mrwifi')) uci.remove('network','mrwifi');
+    write('network',uplink,{proto:'dhcp',auto:'1',peerdns:'1',defaultroute:'1',metric:'10',disabled:null});
+    write('firewall',zone['.name'],{masq:'1',mtu_fix:'1',network:[...new Set([...list(zone.network).filter(n=>n!=='mrwifi'),uplink])]});
     if (!uci.sections('firewall','forwarding').some(f=>f.src==='lan' && f.dest==='wan' && f.enabled!=='0')) {
       if (!uci.get('firewall','mr_wisp_forward')) uci.add('firewall','forwarding','mr_wisp_forward');
       write('firewall','mr_wisp_forward',{src:'lan',dest:'wan',enabled:'1'});
     }
   } else if (prev==='wisp') {
-    uci.remove('network','mrwifi');
+    for (const p of profiles) write('network',p.network,{auto:'0'});
+    if (uci.get('network','mrwifi')) uci.remove('network','mrwifi');
     if (uci.get('firewall','mr_wisp_forward')) uci.remove('firewall','mr_wisp_forward');
-    if (zone) write('firewall',zone['.name'],{network:list(zone.network).filter(n=>n!=='mrwifi')});
+    if (zone) write('firewall',zone['.name'],{network:list(zone.network).filter(n=>n!=='mrwifi' && !profiles.some(p=>p.network===n))});
   }
   if (isWireless(mode)) {
     const imported=opt.reuse && !isWireless(prev) ? station() : null;
@@ -124,7 +141,7 @@ function configureLink(mode,opt,zone) {
       uci.add('wireless','wifi-iface','mr_uplink');
     }
     write('wireless','radio0',{channel:'auto'});
-    write('wireless','mr_uplink',{device:'radio0',mode:'sta',network:mode==='wds'?'lan':'mrwifi',
+    write('wireless','mr_uplink',{device:'radio0',mode:'sta',network:mode==='wds'?'lan':uplink,
       wds:mode==='wds'?'1':null,disabled:'0',
       ...(imported?{ssid:imported.ssid,key:imported.key,encryption:imported.encryption,ieee80211w:imported.ieee80211w}:opt.reuse?{}:{ssid:opt.bss.ssid,bssid:opt.lock?opt.bss.bssid:null,encryption:'psk2',key:opt.key})});
   } else if (isWireless(prev)) {
