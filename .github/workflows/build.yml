@@ -52,6 +52,8 @@ jobs:
           node tools/test_setup.js
           python3 tools/test_panel.py
           sh -n overlay/luci/etc/init.d/mr6400-reconnect
+          sh -n overlay/luci/usr/sbin/mr6400-failover-decision
+          python3 tools/test_failover.py
           python3 tools/test_reconnect.py
           python3 tools/test_rpc.py
           python3 tools/test_modem.py
