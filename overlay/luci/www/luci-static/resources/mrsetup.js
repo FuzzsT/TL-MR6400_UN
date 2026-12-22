@@ -181,6 +181,14 @@ function configureLink(mode,opt,zone) {
 
 return baseclass.extend({
   station,
+  priority(id,value) {
+    if (!/^wifi[1-9][0-9]*$/.test(id) || !Number.isInteger(value) || value<1 || value>999)
+      throw Error('Nieprawidłowy priorytet Wi-Fi (1–999).');
+    const p=savedProfile({profile:id});
+    if (!p || p['.type']!=='mrprofile' || p.network!==id || uci.get('network',id,'proto')!=='dhcp')
+      throw Error('Nieznany profil Wi-Fi.');
+    write('wireless','mr_saved_'+id,{priority:String(value)});
+  },
   recover(action) {
     const radio=uci.get('wireless','radio0');
     const sta=station();
