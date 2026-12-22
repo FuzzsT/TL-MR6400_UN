@@ -422,6 +422,17 @@ async function settings(tab) {
       await uci.save();
       await ui.changes.init();
       if (oldIP && nextIP && oldIP!==nextIP) followAddress(nextIP,!safety.hidden && rescue.checked);
+      else if (oldIP && nextIP && !safety.hidden && rescue.checked) {
+        const recovery=panelAddress('169.254.64.1');
+        if (recovery) {
+          const notice=node('aside',null,'mrMove');
+          const anchor=node('a','Panel awaryjny 169.254.64.1');
+          anchor.href=recovery.href;
+          notice.append(node('div','Po zastosowaniu ustawień, jeśli panel nie odpowiada, podłącz komputer bezpośrednio do LAN i ustaw 169.254.64.2/16.'),anchor);
+          document.body.append(notice);
+          setTimeout(()=>notice.remove(),300000);
+        }
+      }
       status.textContent='Sprawdź listę i wybierz Zapisz i zastosuj lub Wycofaj.';
       ui.changes.displayChanges();
     } catch(e) { status.textContent=e.message; }
