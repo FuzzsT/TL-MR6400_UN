@@ -51,7 +51,7 @@ case "$2" in
     probe)
         if ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1 ||
             ping -c 1 -W 2 9.9.9.9 >/dev/null 2>&1 ||
-            timeout 5 wget -q -O /dev/null http://connectivitycheck.gstatic.com/generate_204 2>/dev/null; then
+            (timeout 5 wget -S -O /dev/null http://connectivitycheck.gstatic.com/generate_204 2>&1 | awk '/^[[:space:]]*HTTP\/[0-9.]+[[:space:]]/ { if (!seen++) code=$2 } END { exit !(code==204) }'); then
             echo '{"ok":true}'
         else
             echo '{"ok":false}'
