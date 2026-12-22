@@ -31,6 +31,9 @@ function station() {
   return enabled.length===1 ? enabled[0] : all.length===1 ? all[0] :
     enabled.length===0 ? all.find(s=>s['.name']==='mr_uplink') : null;
 }
+function savedProfile(opt) {
+  return opt.profile ? uci.get('wireless','mr_saved_'+opt.profile) : null;
+}
 function checkLink(mode,opt,lan,zone) {
   const prev=read('mode');
   if (changesLan(mode)) {
@@ -42,6 +45,7 @@ function checkLink(mode,opt,lan,zone) {
         (lan.netmask && lan.netmask!=='255.255.255.0'))
       throw Error('Niestandardowa adresacja LAN. Użyj ustawień zaawansowanych.');
   }
+  if (opt.profile && (mode!=='wisp' || opt.reuse || !/^wifi[1-9][0-9]*$/.test(opt.profile))) throw Error('Nieprawidłowy profil Wi-Fi.');
   if (!isWireless(mode)) return;
   const {bss,key}=opt;
   const radio=uci.get('wireless','radio0');
@@ -53,7 +57,11 @@ function checkLink(mode,opt,lan,zone) {
   if (mode==='wisp' && (!zone || (prev!=='wisp' && uci.get('network','mrwifi'))))
     throw Error('Sprawdź NAT strefy WAN i interfejs mrwifi.');
   if (mode==='wisp') {
-    const ssid=opt.reuse ? station()?.ssid : bss?.ssid;
+    const selected=savedProfile(opt);
+    if (opt.profile && (!selected || selected['.type']!=='mrprofile' || selected.network!==opt.profile ||
+        !selected.ssid || !selected.key || !['psk2','psk2+ccmp','sae','sae-mixed'].includes(selected.encryption)))
+      throw Error('Nieprawidłowy zapisany profil Wi-Fi.');
+    const ssid=selected?.ssid || (opt.reuse ? station()?.ssid : bss?.ssid);
     const matches=uci.sections('wireless','mrprofile').filter(p=>p.ssid===ssid);
     if (matches.length>1) throw Error('Niejednoznaczny zapisany profil Wi-Fi.');
     if (matches.length) {
@@ -64,6 +72,7 @@ function checkLink(mode,opt,lan,zone) {
         throw Error('Konflikt zapisanego profilu Wi-Fi z konfiguracją sieci lub firewalla.');
     }
   }
+  if (opt.profile) return;
   if (opt.reuse) {
     const saved=station();
     if (mode!=='wisp' || saved?.mode!=='sta' || saved.device!=='radio0' ||
@@ -118,7 +127,7 @@ function configureLink(mode,opt,zone) {
   let uplink;
   const profiles=uci.sections('wireless','mrprofile');
   if (mode==='wisp') {
-    const saved=opt.reuse ? station() : null;
+    const saved=savedProfile(opt) || (opt.reuse ? station() : null);
     const ssid=saved?.ssid || opt.bss.ssid;
     const existing=profiles.find(p=>p.ssid===ssid);
     if (existing) uplink=existing.network;
@@ -156,7 +165,7 @@ function configureLink(mode,opt,zone) {
     write('wireless','radio0',{channel:'auto'});
     write('wireless','mr_uplink',{device:'radio0',mode:'sta',network:mode==='wds'?'lan':uplink,
       wds:mode==='wds'?'1':null,disabled:'0',
-      ...(imported?{ssid:imported.ssid,key:imported.key,encryption:imported.encryption,ieee80211w:imported.ieee80211w}:opt.reuse?{}:{ssid:opt.bss.ssid,bssid:opt.lock?opt.bss.bssid:null,encryption:'psk2',key:opt.key})});
+      ...(opt.profile?{ssid:savedProfile(opt).ssid,key:savedProfile(opt).key,encryption:savedProfile(opt).encryption,ieee80211w:savedProfile(opt).ieee80211w,bssid:null}:imported?{ssid:imported.ssid,key:imported.key,encryption:imported.encryption,ieee80211w:imported.ieee80211w}:opt.reuse?{}:{ssid:opt.bss.ssid,bssid:opt.lock?opt.bss.bssid:null,encryption:'psk2',key:opt.key})});
   } else if (isWireless(prev)) {
     uci.remove('wireless','mr_uplink');
     write('wireless','radio0',{channel:read('channel') || 'auto'});
