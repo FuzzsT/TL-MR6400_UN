@@ -143,3 +143,13 @@ reset();
 for (const name of ['a','b']) db.wireless[name]={'.type':'wifi-iface',device:'radio0',mode:'sta'};
 assert.throws(()=>setup.recover('auto'));
 console.log('Native LuCI client OK');
+
+reset();
+db.firewall.zone.masq='0';
+setup.mode('wisp','',{...bridge(),ip:'192.168.2.1'});
+assert.equal(db.firewall.zone.masq,'1');
+assert.equal(db.firewall.mr_wisp_forward.src,'lan');
+assert.equal(db.firewall.mr_wisp_forward.dest,'wan');
+setup.mode('router','');
+assert.equal(db.firewall.mr_wisp_forward,undefined);
+console.log('WISP automatic NAT and forwarding OK');
