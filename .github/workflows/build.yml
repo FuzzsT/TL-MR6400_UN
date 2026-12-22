@@ -70,6 +70,11 @@ jobs:
           python3 tools/test_failover_stage.py
           sh -n overlay/luci/usr/sbin/mr6400-failover-lock
           python3 tools/test_failover_lock.py
+          sh -n overlay/luci/usr/sbin/mr6400-failover-apply
+          sh -n overlay/luci/usr/sbin/mr6400-failover-run
+          python3 tools/test_failover_apply.py
+          python3 tools/test_failover_run.py
+          node tools/test_failover_rpc.js
           python3 tools/test_reconnect.py
           python3 tools/test_rpc.py
           python3 tools/test_modem.py
@@ -121,7 +126,7 @@ jobs:
           cp -a overlay/common/. staging/
           packages=''
           if [ "$VARIANT" != lowram-headless ]; then
-            packages='luci-light luci-proto-qmi uhttpd rpcd luci-app-ddns ddns-scripts-noip ca-bundle mwan3 luci-app-mwan3 wpa-cli'
+            packages='luci-light luci-proto-qmi uhttpd rpcd ucode ucode-mod-uci ucode-mod-ubus luci-app-ddns ddns-scripts-noip ca-bundle mwan3 luci-app-mwan3 wpa-cli'
             mkdir -p staging/etc/uci-defaults
             cp overlay/gui/95-mr6400-gui staging/etc/uci-defaults/
             mkdir -p staging/www
@@ -153,7 +158,7 @@ jobs:
           python3 tools/verify.py output "$fwtool" "$VARIANT" overlay/common overlay/luci overlay/gui
           cp intake/profiles.json intake/config.buildinfo intake/feeds.buildinfo output/
           cp intake/sha256sums output/OPENWRT-SHA256SUMS
-          cp docs/INSTALL-PL.md output/
+          cp docs/INSTALL-PL.md docs/FAILOVER-PL.md output/
           printf 'variant=%s\nproject_commit=%s\nimagebuilder_sha256=%s\nsource=%s\n' "$VARIANT" "$GITHUB_SHA" "$EXPECTED_SHA" "$BASE" > output/PROVENANCE.txt
           cd output
           sha256sum ./* > SHA256SUMS

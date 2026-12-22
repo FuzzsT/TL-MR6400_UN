@@ -1,0 +1,123 @@
+#!/bin/sh
+# Experimental, bounded transaction. RPCD owns the rollback timer.
+[ "$#" -eq 3 ] && [ "$1" = --apply ] || exit 2
+target="$2"
+active="$3"
+valid_id() {
+    case "$1" in wifi[1-9]*) ;; *) return 1 ;; esac
+    case "${1#wifi}" in *[!0-9]*) return 1 ;; esac
+}
+valid_id "$target" && valid_id "$active" && [ "$active" != "$target" ] || exit 2
+umask 077
+lock=/tmp/mr6400-failover.lock
+cooldown=/tmp/mr6400-failover.cooldown
+mkdir "$lock" 2>/dev/null || exit 1
+sid=''
+armed=0
+cleanup() {
+    if [ "$armed" = 1 ]; then
+        if ubus -t 5 call uci rollback "$session" >/dev/null 2>&1 &&
+            [ "$(uci -q get wireless.mr_uplink.network)" = "$active" ]; then
+            echo rolled-back
+        else
+            echo 'rollback unconfirmed; rpcd timer may still be active' >&2
+        fi
+    fi
+    if [ -n "$sid" ]; then
+        ubus -t 5 call session destroy "$session" >/dev/null 2>&1 || :
+    fi
+    rmdir "$lock"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+
+# No other pending RPC transactions, including LuCI's private delta directories.
+rpc_pending() {
+    for f in /var/run/rpcd/snapshot-files/* /var/run/rpcd/snapshot-delta/*; do
+        [ ! -s "$f" ] || return 0
+    done
+    return 1
+}
+delta_count() {
+    count=0
+    for d in /var/run/rpcd/uci-*; do
+        [ -d "$d" ] || continue
+        found=0
+        for f in "$d"/*; do
+            [ ! -s "$f" ] || found=1
+        done
+        [ "$found" = 0 ] || count=$((count+1))
+    done
+    echo "$count"
+}
+fingerprint() {
+    sha256sum /etc/config/wireless /etc/config/network /etc/config/firewall /etc/config/mrsetup
+}
+recheck() {
+    [ "$(uci -q get wireless.mr_uplink.network)" = "$active" ] &&
+        mr6400-failover-preflight "$target" >/dev/null &&
+        ! rpc_pending
+}
+recheck || exit 1
+[ "$(delta_count)" = 0 ] || exit 1
+before="$(fingerprint)" || exit 1
+read -r uptime rest </proc/uptime || exit 1
+now="${uptime%%.*}"
+case "$now" in ''|*[!0-9]*) exit 1 ;; esac
+if [ -e "$cooldown" ]; then
+    read -r last <"$cooldown" || exit 1
+    case "$last" in ''|*[!0-9]*) exit 1 ;; esac
+    [ "$now" -ge "$last" ] && [ "$((now-last))" -ge 60 ] || exit 1
+fi
+
+# Restricted local rpcd session. No password is passed in command arguments.
+reply="$(ubus -t 5 call session create '{"timeout":180}')" || exit 1
+sid="$(printf '%s' "$reply" | jsonfilter -e '@.ubus_rpc_session')" || exit 1
+case "$sid" in ''|*[!0-9a-f]*) sid=''; exit 1 ;; esac
+[ "${#sid}" -eq 32 ] || { sid=''; exit 1; }
+session="{\"ubus_rpc_session\":\"$sid\"}"
+ubus -t 5 call session grant "{\"ubus_rpc_session\":\"$sid\",\"scope\":\"uci\",\"objects\":[[\"wireless\",\"read\"],[\"wireless\",\"write\"],[\"network\",\"read\"],[\"network\",\"write\"]]}" >/dev/null 2>&1 || exit 1
+ucode /usr/libexec/mr6400-failover-rpc.uc stage "$sid" "$target" "$active" >/dev/null 2>&1 || exit 1
+recheck && [ "$(delta_count)" = 1 ] || exit 1
+after="$(fingerprint)" || exit 1
+[ "$before" = "$after" ] || exit 1
+# One trial per invocation; rate-limit subsequent attempts even on failure.
+read -r uptime rest </proc/uptime || exit 1
+now="${uptime%%.*}"
+case "$now" in ''|*[!0-9]*) exit 1 ;; esac
+tmp="$(mktemp "${cooldown}.XXXXXX")" || exit 1
+printf '%s\n' "$now" >"$tmp" && mv -f "$tmp" "$cooldown" || { rm -f "$tmp"; exit 1; }
+
+# Arm before calling apply: a timed-out RPC may have applied the changes.
+armed=1
+ubus -t 5 call uci apply "{\"ubus_rpc_session\":\"$sid\",\"rollback\":true,\"timeout\":120}" >/dev/null 2>&1 || exit 1
+good=0
+attempt=0
+while [ "$attempt" -lt 10 ]; do
+    attempt=$((attempt+1))
+    sleep 4
+    [ "$(uci -q get mrsetup.main.failover)" = 1 ] &&
+        [ "$(uci -q get mrsetup.main.mode)" = wisp ] || exit 1
+    changes="$(uci changes)" || exit 1
+    [ -z "$changes" ] || exit 1
+    if ucode /usr/libexec/mr6400-failover-rpc.uc verify "$sid" "$target" "$active" >/dev/null 2>&1 &&
+        status="$(mr6400-uplink-status)" &&
+        [ "${status%% *}" = "$target" ]; then
+        device="${status#* }"
+        # Ensure IPv4 DHCP and a default gateway on the actual target device.
+        if ip -4 addr show dev "$device" scope global | grep -q 'inet ' &&
+            ip -4 route show default dev "$device" | grep -q '^default via ' &&
+            mr6400-uplink-probe "$device"; then
+            good=$((good+1))
+            [ "$good" -lt 2 ] || break
+            continue
+        fi
+    fi
+    good=0
+done
+[ "$good" -ge 2 ] || exit 1
+# If the timer expired or an external apply interfered, confirm fails closed.
+ubus -t 5 call uci confirm "$session" >/dev/null 2>&1 || exit 1
+armed=0
+ucode /usr/libexec/mr6400-failover-rpc.uc verify "$sid" "$target" "$active" >/dev/null 2>&1 || exit 1
+echo confirmed

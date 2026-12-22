@@ -20,8 +20,19 @@ zone() {
 config_load firewall
 config_foreach zone zone
 [ "$wan_count" = 1 ] || exit 0
+case "$active" in wifi[1-9]*) ;; *) exit 0 ;; esac
+case "${active#wifi}" in *[!0-9]*) exit 0 ;; esac
+case " $wan_networks " in *" $active "*) ;; *) exit 0 ;; esac
+case " $other_networks " in *" $active "*) exit 0 ;; esac
+[ "$(uci -q get "network.$active.proto")" = dhcp ] || exit 0
+# Never select ambiguous saved SSIDs, even if the duplicate belongs to a guest.
+count_ssid() {
+    local candidate_ssid
+    config_get candidate_ssid "$1" ssid
+    [ "$candidate_ssid" != "$ssid" ] || matches=$((matches+1))
+}
 candidate() {
-    local id priority ssid encryption key
+    local id priority ssid encryption key matches
     config_get id "$1" network
     case "$id" in wifi[1-9]*) ;; *) return ;; esac
     case "${id#wifi}" in *[!0-9]*) return ;; esac
@@ -29,10 +40,14 @@ candidate() {
     case " $wan_networks " in *" $id "*) ;; *) return ;; esac
     case " $other_networks " in *" $id "*) return ;; esac
     [ "$(uci -q get "network.$id.proto")" = dhcp ] || return
+    [ "$(uci -q get "network.$id.auto")" = 0 ] || return
     config_get ssid "$1" ssid
     config_get key "$1" key
     config_get encryption "$1" encryption
     [ -n "$ssid" ] && [ -n "$key" ] || return
+    matches=0
+    config_foreach count_ssid mrprofile
+    [ "$matches" = 1 ] || return
     case "$encryption" in psk2|psk2+ccmp|sae|sae-mixed) ;; *) return ;; esac
     config_get priority "$1" priority 100
     case "$priority" in [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) priority=100 ;; esac

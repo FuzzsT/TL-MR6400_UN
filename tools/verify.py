@@ -39,7 +39,7 @@ def check_packages(names, variant):
     require(variant in {"lowram-fastboot", "luci-lite", "lowram-headless"}, "Unknown variant")
     require(REQ <= names, "Missing packages: "+str(REQ-names))
     if variant != "lowram-headless":
-        require({"luci-base","luci-proto-qmi","uhttpd","rpcd","luci-app-ddns","ddns-scripts-noip","ddns-scripts","ca-bundle","mwan3","luci-app-mwan3","wpa-cli"} <= names, "Missing GUI dependencies")
+        require({"luci-base","luci-proto-qmi","uhttpd","rpcd","ucode","ucode-mod-uci","ucode-mod-ubus","luci-app-ddns","ddns-scripts-noip","ddns-scripts","ca-bundle","mwan3","luci-app-mwan3","wpa-cli"} <= names, "Missing GUI dependencies")
         require("luci-app-package-manager" not in names, "Unexpected package UI")
         if variant == "luci-lite":
             require({"luci-i18n-base-pl","luci-i18n-ddns-pl"} <= names, "Missing Polish translations")
@@ -72,6 +72,8 @@ def validate(out, fwtool, variant, common, luci, gui):
         require(any(line.startswith("c") and line.endswith("/dev/console") for line in listing),"Missing console")
         if variant != "lowram-headless":
             require(any(line.startswith("-rwx") and line.endswith("/usr/libexec/rpcd/mr6400") for line in listing),"Missing executable RPC backend")
+            for helper in ("mr6400-failover-apply", "mr6400-failover-run"):
+                require(any(line.startswith("-rwx") and line.endswith("/usr/sbin/"+helper) for line in listing),"Missing executable "+helper)
             actual=subprocess.check_output(["unsquashfs","-cat",str(squash),"etc/uci-defaults/95-mr6400-gui"])
             require(actual==(gui/"95-mr6400-gui").read_bytes(),"Missing GUI initialization")
             landing=subprocess.check_output(["unsquashfs","-cat",str(squash),"www/index.html"])
