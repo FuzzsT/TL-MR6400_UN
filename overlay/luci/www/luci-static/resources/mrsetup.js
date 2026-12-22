@@ -181,6 +181,21 @@ function configureLink(mode,opt,zone) {
 
 return baseclass.extend({
   station,
+  failoverCandidates(active) {
+    if (read('mode')!=='wisp') return [];
+    const zones=uci.sections('firewall','zone');
+    if (zones.filter(z=>z.name==='wan').length!==1) return [];
+    const profiles=uci.sections('wireless','mrprofile');
+    const rank=p=>/^[1-9][0-9]{0,2}$/.test(p.priority || '') ? Number(p.priority) : 100;
+    return profiles.filter(p=>p.network!==active && /^wifi[1-9][0-9]*$/.test(p.network) &&
+      p['.name']==='mr_saved_'+p.network && p.ssid && p.key &&
+      ['psk2','psk2+ccmp','sae','sae-mixed'].includes(p.encryption) &&
+      profiles.filter(q=>q.ssid===p.ssid).length===1 &&
+      uci.get('network',p.network,'proto')==='dhcp' &&
+      !zones.some(z=>z.name!=='wan' && list(z.network).includes(p.network)))
+      .sort((a,b)=>rank(a)-rank(b) || Number(a.network.slice(4))-Number(b.network.slice(4)))
+      .map(p=>p.network);
+  },
   priority(id,value) {
     if (!/^wifi[1-9][0-9]*$/.test(id) || !Number.isInteger(value) || value<1 || value>999)
       throw Error('Nieprawidłowy priorytet Wi-Fi (1–999).');
