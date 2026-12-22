@@ -37,6 +37,23 @@ for route in landing.routes:
     assert groups, f'Missing ACL dependency: {route}'
     for group in groups:
         assert group in acl, f'Missing ACL group: {group}'
+# Keep the fast path independent of the optional availability probe.
+class StartLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'a':
+            self.links.append(dict(attrs))
+
+start = StartLinks()
+start.feed(Path('overlay/gui/www/index.html').read_text())
+fast = [a for a in start.links if 'go' in a.get('class', '').split()]
+safe = [a for a in start.links if a.get('id') == 'easy-link']
+assert len(fast) == len(safe) == 1
+assert fast[0] != safe[0], 'Fast start must not use the checked link'
+assert fast[0]['href'] == safe[0]['href'] == '/cgi-bin/luci/admin/status/easy'
 views={}
 for key in ('easy','mrsetup','mrdns'):
     path=menu['admin/status/'+key]['action']['path']
