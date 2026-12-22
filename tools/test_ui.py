@@ -45,7 +45,8 @@ for key in ('easy','mrsetup','mrdns'):
 html="""<!doctype html><meta charset="utf-8"><body style="width:340px"><script>
 const L={env:{requestpath:['admin','status','easy']},toArray:v=>v?[v]:[],url:(...args)=>'/cgi-bin/luci/'+args.join('/')};
 const reviewed=[];
-const uci={load:async()=>{},get:()=>null,sections:()=>[],changes:async()=>({}),save:async()=>reviewed.push('save')};
+let testMode=null;
+const uci={load:async()=>{},get:(c,s,k)=>c==='mrsetup'&&s==='main'&&k==='mode'?testMode:null,sections:()=>[],changes:async()=>({}),save:async()=>reviewed.push('save')};
 const ui={changes:{init:async()=>{},displayChanges:()=>reviewed.push('review')}};
 const mrsetup={apn:(value,pdp)=>reviewed.push(value,pdp),station:()=>null,mode:(mode,apn)=>reviewed.push(mode,apn),dns:provider=>reviewed.push(provider)};
 const net={isUp:()=>true,getProtocol:()=>'qmi',getName:()=>'lte',getL3Device:()=>null,getIPAddr:()=>'10.0.0.1',getUptime:()=>120};
@@ -142,6 +143,12 @@ async function click(title) {
   await click('SIM');
   await click('Sprawdź eUICC');
   if(!panel.innerText.includes('mr6400-esim install'))throw Error('esim');
+  testMode='ap';
+  network.getWANNetworks=()=>{throw Error('Unexpected WAN query in AP')};
+  network.getWAN6Networks=()=>{throw Error('Unexpected WAN6 query in AP')};
+  await openPage('easy');
+  await click('Internet');
+  if(!panel.innerText.includes('LAN • most') || panel.innerText.includes('Trasa WAN'))throw Error('AP uplink');
   document.body.textContent='PASS';
 })().catch(e=>{document.body.textContent=String(e)});
 </script>"""
