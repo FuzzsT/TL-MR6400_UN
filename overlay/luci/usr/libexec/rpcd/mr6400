@@ -2,7 +2,7 @@
 # rpcd exec plugin. Methods are authorised separately by rpcd.
 export LC_ALL=C
 if [ "$1" = list ]; then
-    echo '{"signal":{},"carrier":{},"inbox":{"store":""},"message":{"store":"","id":""},"send":{"number":"","body":""},"probe":{},"reconnect":{},"dnsLocal":{},"dnsPublic":{},"wifiCheck":{}}'
+    echo '{"signal":{},"carrier":{},"inbox":{"store":""},"message":{"store":"","id":""},"send":{"number":"","body":""},"probe":{},"reconnect":{},"dnsLocal":{},"dnsPublic":{},"wifiCheck":{},"accessCheck":{}}'
     exit 0
 fi
 [ "$1" = call ] || exit 1
@@ -30,6 +30,8 @@ case "$2" in
         grep -q '^root:[^!:*][^:]*:' /etc/shadow || fail password;;
 esac
 case "$2" in
+    accessCheck)
+        exec /usr/sbin/mr6400-access-check;;
     wifiCheck)
         exec /usr/sbin/mr6400-wisp-check;;
     dnsLocal|dnsPublic)

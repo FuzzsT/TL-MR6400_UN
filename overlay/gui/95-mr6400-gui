@@ -5,6 +5,7 @@ set -eu
 /etc/init.d/rpcd enable
 /etc/init.d/mr6400-reconnect enable
 /etc/init.d/uhttpd enable
+/etc/init.d/relayd enable
 
 # Wi-Fi only on a pristine OpenWrt 2.4 GHz AP. Never enable an open network.
 ap=wireless.default_radio0

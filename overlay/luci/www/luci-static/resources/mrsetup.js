@@ -21,10 +21,12 @@ function validHost(ip) {
   return parts.length===4 && parts.every(p=>/^(0|[1-9]\d{0,2})$/.test(p) && +p<=255) &&
     +parts[0]>0 && +parts[0]<224 && +parts[0]!==127 && +parts[3]>0 && +parts[3]<255;
 }
-const isBridge = m=>['ap','wds'].includes(m);
-const isWireless = m=>['wds','wisp'].includes(m);
+const isBridge = m=>['ap','wds','relay'].includes(m);
+const isWireless = m=>['wds','wisp','relay'].includes(m);
 const noWan = m=>isBridge(m) || m==='sim' || m==='wisp';
 const changesLan = m=>isBridge(m) || m==='wisp';
+const fallbackIP = gateway => gateway.startsWith('192.168.2.') ? '192.168.3.1' : '192.168.2.1';
+const profilesAllowed = m=>m==='wisp' || m==='relay' || m==='wds';
 function station() {
   const all=uci.sections('wireless','wifi-iface').filter(s=>s.mode==='sta' && s.device==='radio0');
   const enabled=all.filter(s=>s.disabled!=='1');
@@ -66,18 +68,18 @@ function checkLink(mode,opt,lan,zone) {
         (lan.netmask && lan.netmask!=='255.255.255.0'))
       throw Error('Niestandardowa adresacja LAN. Użyj ustawień zaawansowanych.');
   }
-  if (opt.profile && (mode!=='wisp' || opt.reuse || !/^wifi[1-9][0-9]*$/.test(opt.profile))) throw Error('Nieprawidłowy profil Wi-Fi.');
+  if (opt.profile && (!profilesAllowed(mode) || opt.reuse || !/^wifi[1-9][0-9]*$/.test(opt.profile))) throw Error('Nieprawidłowy profil Wi-Fi.');
   if (!isWireless(mode)) return;
   const {bss,key}=opt;
   const radio=uci.get('wireless','radio0');
   if (!radio || radio.band!=='2g' || radio.disabled==='1' ||
       uci.sections('wireless','wifi-iface').some(s=>s.mode==='sta' && s.disabled!=='1' && s['.name']!=='mr_uplink' &&
-        !(mode==='wisp' && opt.reuse && station()?.['.name']===s['.name'] && !isWireless(prev))) ||
+        !(profilesAllowed(mode) && opt.reuse && station()?.['.name']===s['.name'] && !isWireless(prev))) ||
       (!isWireless(prev) && uci.get('wireless','mr_uplink')))
     throw Error('Sprawdź radio0 i istniejące połączenia klienta Wi-Fi.');
   if (mode==='wisp' && (!zone || (prev!=='wisp' && uci.get('network','mrwifi'))))
     throw Error('Sprawdź NAT strefy WAN i interfejs mrwifi.');
-  if (mode==='wisp') {
+  if (profilesAllowed(mode)) {
     const selected=savedProfile(opt);
     if (opt.profile && (!selected || selected['.type']!=='mrprofile' || selected.network!==opt.profile ||
         !selected.ssid || !selected.key || !['psk2','psk2+ccmp','sae','sae-mixed'].includes(selected.encryption)))
@@ -96,7 +98,7 @@ function checkLink(mode,opt,lan,zone) {
   if (opt.profile) return;
   if (opt.reuse) {
     const saved=station();
-    if (mode!=='wisp' || saved?.mode!=='sta' || saved.device!=='radio0' ||
+    if (!profilesAllowed(mode) || saved?.mode!=='sta' || saved.device!=='radio0' ||
         !['psk2','psk2+ccmp','sae','sae-mixed'].includes(saved.encryption) || !saved.ssid || !saved.key)
       throw Error('Brak zgodnego profilu osobistego WPA2/WPA3. Wybierz sieć ze skanu.');
     return;
@@ -118,21 +120,24 @@ function configureLink(mode,opt,zone) {
     // Snapshot config_generate uses list ipaddr with a CIDR prefix.
     const original=uci.get('network','lan','ipaddr');
     const cidr=Array.isArray(original) || String(original).endsWith('/24');
-    write('network','lan',{ipaddr:cidr?[opt.ip+'/24']:opt.ip,netmask:cidr?null:'255.255.255.0',
-      gateway:isBridge(mode)?opt.gateway:null,dns:isBridge(mode)?[opt.gateway]:null});
+    const local=mode==='relay'?fallbackIP(opt.gateway):opt.ip;
+    write('network','lan',{ipaddr:cidr?[local+'/24']:local,netmask:cidr?null:'255.255.255.0',
+      gateway:isBridge(mode)&&mode!=='relay'?opt.gateway:null,dns:isBridge(mode)&&mode!=='relay'?[opt.gateway]:null});
+    write('mrsetup','main',{management_ip:opt.ip,upstream_gateway:opt.gateway});
   } else if (changesLan(prev)) {
     for (const k of ['ipaddr','netmask','gateway','dns']) {
       const v=read('lan_'+k);
       write('network','lan',{[k]:v==='absent'?null:v});
     }
   }
+  if (!changesLan(mode)) write('mrsetup','main',{management_ip:null,upstream_gateway:null});
   // Only move an explicitly configured standalone WAN Ethernet device.
   // Never guess switch VLAN numbering or modify a shared CPU interface.
-  const allPorts=mode==='wisp' || mode==='sim';
-  const hadPorts=prev==='wisp' || prev==='sim';
+  const allPorts=isBridge(mode) || mode==='wisp' || mode==='sim';
+  const hadPorts=isBridge(prev) || prev==='wisp' || prev==='sim';
   const lanDevice=uci.get('network','lan','device');
   const wanDevice=uci.get('network','wan','device');
-  if (allPorts && !hadPorts && wanDevice && /^wan$|^eth[0-9]+[.][0-9]+$/.test(wanDevice)) {
+  if (allPorts && !read('extra_lan_port') && wanDevice && /^wan$|^eth[0-9]+[.][0-9]+$/.test(wanDevice)) {
     const bridge=uci.sections('network','device').find(d=>d.name===lanDevice && d.type==='bridge');
     const ports=list(bridge?.ports);
     if (bridge && ports.length && !ports.includes(wanDevice) &&
@@ -176,6 +181,17 @@ function configureLink(mode,opt,zone) {
     if (uci.get('firewall','mr_wisp_forward')) uci.remove('firewall','mr_wisp_forward');
     if (zone) write('firewall',zone['.name'],{network:list(zone.network).filter(n=>n!=='mrwifi' && !profiles.some(p=>p.network===n))});
   }
+  // Relay has its own static IPv4 uplink and isolated fallback LAN.
+  const lanZone=uci.sections('firewall','zone').find(z=>z.name==='lan');
+  if (mode==='relay') {
+    for (const id of ['mr_relay_wan','mr_relay']) if (!uci.get('network',id)) uci.add('network','interface',id);
+    write('network','mr_relay_wan',{proto:'static',ipaddr:opt.ip,netmask:'255.255.255.0',gateway:opt.gateway,dns:[opt.gateway],auto:'1'});
+    write('network','mr_relay',{proto:'relay',network:['lan','mr_relay_wan'],ipaddr:opt.ip,forward_bcast:'1',forward_dhcp:'1'});
+    write('firewall',lanZone['.name'],{network:[...new Set([...list(lanZone.network),'mr_relay_wan','mr_relay'])]});
+  } else if (prev==='relay') {
+    for (const id of ['mr_relay_wan','mr_relay']) if (uci.get('network',id)) uci.remove('network',id);
+    write('firewall',lanZone['.name'],{network:list(lanZone.network).filter(n=>!['mr_relay_wan','mr_relay'].includes(n))});
+  }
   if (isWireless(mode)) {
     const imported=opt.reuse && !isWireless(prev) ? station() : null;
     if (imported) write('wireless',imported['.name'],{disabled:'1'});
@@ -184,7 +200,7 @@ function configureLink(mode,opt,zone) {
       uci.add('wireless','wifi-iface','mr_uplink');
     }
     write('wireless','radio0',{channel:'auto'});
-    write('wireless','mr_uplink',{device:'radio0',mode:'sta',network:mode==='wds'?'lan':uplink,
+    write('wireless','mr_uplink',{device:'radio0',mode:'sta',network:mode==='wds'?'lan':mode==='relay'?'mr_relay_wan':uplink,
       wds:mode==='wds'?'1':null,disabled:'0',
       ...(opt.profile?{ssid:savedProfile(opt).ssid,key:savedProfile(opt).key,encryption:savedProfile(opt).encryption,ieee80211w:savedProfile(opt).ieee80211w,bssid:null}:imported?{ssid:imported.ssid,key:imported.key,encryption:imported.encryption,ieee80211w:imported.ieee80211w}:opt.reuse?{}:{ssid:opt.bss.ssid,bssid:opt.lock?opt.bss.bssid:null,encryption:'psk2',key:opt.key})});
   } else if (isWireless(prev)) {
@@ -260,7 +276,7 @@ return baseclass.extend({
     const sim = qmis[0]?.['.name'] || 'lte';
     const zones = uci.sections('firewall','zone');
     const zone = zones.find(z=>z.name==='wan');
-    if (!['router','ap','backup','balance','sim','wds','wisp'].includes(mode) || !lan || lan.proto!=='static' ||
+    if (!['router','ap','backup','balance','sim','wds','wisp','relay'].includes(mode) || !lan || lan.proto!=='static' ||
         !wan || !['dhcp','static','pppoe'].includes(wan.proto) || !uci.get('dhcp','lan') ||
         qmis.length>1 || sim==='wan' || !/^[a-zA-Z0-9_]{1,15}$/.test(sim) ||
         (!qmis.length && uci.get('network',sim)) || (read('sim') && read('sim')!==sim))
@@ -277,7 +293,18 @@ return baseclass.extend({
     if (mode==='wisp' && (sim==='mrwifi' || zones.some(z=>z.name!=='wan' && list(z.network).includes('mrwifi'))))
       throw Error('Interfejs mrwifi jest już używany poza strefą WAN.');
     checkLink(mode,opt,lan,zone);
-    const plan=mode==='wisp' ? localAPPlan(opt) : null;
+    const plan=isWireless(mode) ? localAPPlan(opt) : null;
+    if (isBridge(mode) || read('mode')==='relay') {
+      const lans=zones.filter(z=>z.name==='lan'), lz=lans[0];
+      const names=['mr_relay_wan','mr_relay'];
+      if (lans.length!==1 || !list(lz.network).includes('lan') || lz.enabled==='0' ||
+          zones.some(z=>z.name!=='lan' && list(z.network).some(n=>n==='lan'||names.includes(n))) ||
+          (lz.input && lz.input!=='ACCEPT') || (mode==='relay' && lz.forward!=='ACCEPT') ||
+          (mode==='relay' && lz.masq==='1') ||
+          (read('mode')!=='relay' && names.some(n=>uci.get('network',n)||list(lz.network).includes(n))) ||
+          (read('mode')==='relay' && (uci.get('network','mr_relay','proto')!=='relay'||uci.get('network','mr_relay_wan','proto')!=='static')))
+        throw Error('Sprawdź strefę LAN: input ACCEPT, dla Relay również forward ACCEPT, bez NAT i konfliktów interfejsów. Nie zmieniono własnych reguł.');
+    }
     if (mode==='wisp') {
       const lans=zones.filter(z=>z.name==='lan');
       if (zones.filter(z=>z.name==='wan').length!==1 || (plan && (list(zone?.masq_src).length || list(zone?.masq_dest).length)) || (plan && (lans.length!==1 || !list(lans[0].network).includes('lan'))) ||
@@ -313,8 +340,8 @@ return baseclass.extend({
     }
     write('network','wan',{auto:noWan(mode)?'0':'1'});
     const keys=['ignore','ra','dhcpv6','ndp'];
-    if (ap && !isBridge(read('mode'))) {
-      for (const k of keys) write('mrsetup','main',{['saved_'+k]:uci.get('dhcp','lan',k) ?? 'absent'});
+    if (ap) {
+      if (!isBridge(read('mode'))) for (const k of keys) write('mrsetup','main',{['saved_'+k]:uci.get('dhcp','lan',k) ?? 'absent'});
       write('dhcp','lan',{ignore:'1',ra:'disabled',dhcpv6:'disabled',ndp:'disabled'});
     } else if (!ap && isBridge(read('mode'))) {
       for (const k of keys) {
@@ -322,8 +349,8 @@ return baseclass.extend({
         write('dhcp','lan',{[k]:value==='absent'?null:value});
       }
     }
-    if (mode==='wisp' || mode==='sim') {
-      write('dhcp','lan',{ignore:'0'});
+    if (isWireless(mode) || mode==='sim' || mode==='ap') {
+      if (!ap) write('dhcp','lan',{ignore:'0'});
       // Enable only a single saved, secured LAN AP; leave guest and open networks alone.
       const aps=uci.sections('wireless','wifi-iface').filter(s=>s.mode==='ap' &&
         s.device==='radio0' && list(s.network).length===1 && list(s.network)[0]==='lan');
@@ -332,7 +359,7 @@ return baseclass.extend({
         if (plan.create) uci.add('wireless','wifi-iface',plan.section);
         write('wireless',plan.section,plan.values);
         write('wireless','radio0',{disabled:'0'});
-        write('mrsetup','main',{wisp_ap:plan.section});
+        if (mode==='wisp') write('mrsetup','main',{wisp_ap:plan.section});
       } else if (local && secureAP(local)) {
         write('wireless',local['.name'],{disabled:'0'});
         write('wireless','radio0',{disabled:'0'});

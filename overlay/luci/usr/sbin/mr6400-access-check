@@ -1,0 +1,84 @@
+#!/bin/sh
+# Read-only diagnostic, IPv4 only. Never fetch an address that is not local.
+export LC_ALL=C
+get() { uci -q get "$1" 2>/dev/null; }
+validip() {
+    case "$1" in ''|*[!0-9.]*) return 1;; esac
+    printf '%s\n' "$1" | awk -F. 'NF==4 { for(i=1;i<=4;i++) if($i !~ /^[0-9]+$/ || length($i)>3 || $i>255) exit 1; ok=1 } END {if(!ok) exit 1}'
+}
+validdev() { case "$1" in ''|-*|*[!A-Za-z0-9_.-]*) return 1;; esac; [ "${#1}" -le 15 ]; }
+status() { ubus -t 2 call "network.interface.$1" status 2>/dev/null; }
+field() { printf '%s' "$1" | jsonfilter -e "$2" 2>/dev/null; }
+address() {
+    validdev "$1" || return 1
+    ip -4 addr show dev "$1" scope global 2>/dev/null | awk '$1=="inet" {sub(/\/.*/,"",$2);print $2;exit}'
+}
+web() {
+    validip "$1" || return 1
+    # Require the address on a local interface, not just reachable over the network.
+    ip -4 addr show scope global 2>/dev/null | awk -v a="$1" '$1=="inet" {sub(/\/.*/,"",$2);if($2==a) found=1} END{exit !found}' || return 1
+    timeout 3 wget -S -O /dev/null "http://$1/cgi-bin/luci" 2>&1 |
+        awk '/^[[:space:]]*HTTP\/[0-9.]+[[:space:]]/ {if(!seen++) code=$2} END {exit !(code>=200 && code<400 || code==401)}'
+}
+mode="$(get mrsetup.main.mode)"
+case "$mode" in ap|wds|relay|wisp|router|sim|backup|balance) ;; *) mode=router;; esac
+lan_info="$(status lan)"
+lan_dev="$(field "$lan_info" '@.l3_device')"
+lan_ip="$(address "$lan_dev")"
+management_ip="$lan_ip"
+gateway="$(get mrsetup.main.upstream_gateway)"
+target="$lan_dev"
+relay_ok=false
+if [ "$mode" = relay ]; then
+    up="$(status mr_relay_wan)"
+    target="$(field "$up" '@.l3_device')"
+    management_ip="$(address "$target")"
+    [ -n "$management_ip" ] || management_ip="$(get mrsetup.main.management_ip)"
+    pidof relayd >/dev/null 2>&1 && relay_ok=true
+elif [ "$mode" = wisp ]; then
+    target=""
+    uplink="$(get wireless.mr_uplink.network)"
+    case "$uplink" in wifi[1-9]*) case "${uplink#wifi}" in *[!0-9]*) ;; *) target="$(field "$(status "$uplink")" '@.l3_device')";; esac;; esac
+fi
+# Prefer the live default gateway of the actual uplink, not the wizard hint.
+if validdev "$target"; then
+    actual="$(ip -4 route show default dev "$target" 2>/dev/null | awk '$1=="default"&&$2=="via"{print $3;exit}')"
+    validip "$actual" && gateway="$actual"
+fi
+validip "$lan_ip" || lan_ip=''
+validip "$management_ip" || management_ip=''
+validip "$gateway" || gateway=''
+gateway_ok=false; web_ok=false; lan_web_ok=false
+if validdev "$target" && validip "$gateway"; then
+    ping -I "$target" -c 1 -W 2 "$gateway" >/dev/null 2>&1 && gateway_ok=true
+fi
+# Do not issue the same request twice when both addresses are identical.
+web "$lan_ip" && lan_web_ok=true
+if [ "$management_ip" = "$lan_ip" ]; then web_ok="$lan_web_ok"; else web "$management_ip" && web_ok=true; fi
+. /lib/functions.sh
+zones=0; conflicts=0; member=0; relay_member=0; input=0; forward=0
+zone_check() {
+    local name nets enabled inpolicy fwd masq
+    config_get name "$1" name
+    config_get nets "$1" network
+    config_get enabled "$1" enabled 1
+    config_get inpolicy "$1" input
+    config_get fwd "$1" forward
+    config_get masq "$1" masq 0
+    if [ "$name" = lan ]; then
+        zones=$((zones+1))
+        [ "$enabled:$inpolicy" != 1:ACCEPT ] || input=1
+        [ "$enabled:$fwd:$masq" != 1:ACCEPT:0 ] || forward=1
+        case " $nets " in *" lan "*) member=1;; esac
+        case " $nets " in *" mr_relay_wan "*) relay_member=1;; esac
+    else
+        case " $nets " in *" lan "*|*" mr_relay_wan "*|*" mr_relay "*) conflicts=1;; esac
+    fi
+}
+config_load firewall
+config_foreach zone_check zone
+firewall_ok=false
+if [ "$zones:$member:$input:$conflicts" = 1:1:1:0 ]; then
+    if [ "$mode" != relay ] || [ "$relay_member:$forward" = 1:1 ]; then firewall_ok=true; fi
+fi
+printf '{"mode":"%s","lan_ip":"%s","management_ip":"%s","gateway":"%s","gateway_ok":%s,"web_ok":%s,"lan_web_ok":%s,"firewall_ok":%s,"relay_ok":%s}\n' "$mode" "$lan_ip" "$management_ip" "$gateway" "$gateway_ok" "$web_ok" "$lan_web_ok" "$firewall_ok" "$relay_ok"

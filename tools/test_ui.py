@@ -30,6 +30,7 @@ const radio={isUp:()=>true,getWifiNetworks:async()=>[],getName:()=>'radio0',getS
   {ssid:'Open',signal:-79,channel:1,bssid:'00:11:22:33:44:56',encryption:{}}]}};
 const network={getWifiDevices:async()=>[radio],flushCache:()=>{},getWANNetworks:()=>[net],getWAN6Networks:()=>[],getNetworks:()=>[net]};
 const rpc={declare:({method})=>async(...args)=>{
+  if(method==='accessCheck')return {mode:'relay',lan_ip:'192.168.2.1',management_ip:'192.168.1.220',gateway:'192.168.1.1',gateway_ok:true,web_ok:true,lan_web_ok:true,firewall_ok:true,relay_ok:true};
   if(method==='wifiCheck')return {auth:'confirmed',dhcp:true,route:true,internet:true,local_ap:true,lan:true,dhcp_lan:true,firewall_config:true,firewall_runtime:'verified'};
   if(method.startsWith('dns'))return {ok:method==='dnsPublic'};
  if(method==='send'){sent.push(args);return {ok:true}}
@@ -107,6 +108,13 @@ async function click(title) {
   if(selectedProfile!=='wifi1' || selectedOptions.localAp.section!=='local' || selectedOptions.localAp.change)throw Error('saved profile selection');
   await click('Sprawdź połączenie i firewall');
   if(!panel.innerText.includes('Potwierdzone połączenie WPA') || !panel.innerText.includes('Ścieżka wykryta'))throw Error('WISP diagnostics');
+  const relay=panel.querySelector('[aria-label="Tryb pracy"]');
+  relay.value='relay'; relay.onchange();
+  profile.value='wifi1'; profile.onchange();
+  await click('Przejrzyj zmiany');
+  if(selectedOptions.ip!=='192.168.1.220' || selectedOptions.gateway!=='192.168.1.1' || selectedOptions.profile!=='wifi1')throw Error('Relay setup');
+  await click('Sprawdź adresy i dostęp');
+  if(!panel.innerText.includes('192.168.1.220') || !panel.innerText.includes('192.168.1.1'))throw Error('Relay access diagnostics');
   savedProfiles=false; secureLocal=false;
   await openPage('mrsetup');
   const mode2=panel.querySelector('[aria-label="Tryb pracy"]');

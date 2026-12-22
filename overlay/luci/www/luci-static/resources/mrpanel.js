@@ -8,7 +8,7 @@
 
 const methods = {};
 for (const [method, params] of Object.entries({
-  carrier: [], signal: [], probe: [], reconnect: [], dnsLocal: [], dnsPublic: [], wifiCheck: [], inbox: ['store'], message: ['store','id'], send: ['number','body']
+  carrier: [], signal: [], probe: [], reconnect: [], dnsLocal: [], dnsPublic: [], wifiCheck: [], accessCheck: [], inbox: ['store'], message: ['store','id'], send: ['number','body']
 })) methods[method] = rpc.declare({ object: 'mr6400', method, params, reject: true });
 
 async function request(method, ...args) {
@@ -197,6 +197,20 @@ async function wifiPage(show) {
   return grid(info,mapping,card('Sieci w pobliżu',scan,link('Konfiguruj połączenie ↗','status/mrsetup'),nearby),recovery,...(uci.get('mrsetup','main','mode')==='wisp'?[wispDiagnostics(true)]:[]));
 }
 
+function accessDiagnostics(auto) {
+  const result=node('div'), status=node('p');
+  const check=async()=>{
+    status.textContent='Sprawdzanie adresów i dostępu WWW…';
+    try {
+      const r=await request('accessCheck'), ok=v=>v===true?'OK':'Niepotwierdzone';
+      result.replaceChildren(row('Tryb',r.mode||'router'),row('Adres LAN / awaryjny',r.lan_ip||'brak'),row('Adres zarządzania',r.management_ip||'brak'),row('Brama głównego routera',r.gateway||'brak'),row('Odpowiedź bramy (ICMP)',ok(r.gateway_ok)),row('WWW lokalnie na adresie zarządzania',ok(r.web_ok)),row('WWW na adresie LAN',ok(r.lan_web_ok)),row('Firewall LAN / Relay',ok(r.firewall_ok)),row('Proces Relay (tylko tryb Relay)',r.mode==='relay'?ok(r.relay_ok):'nie dotyczy'));
+      status.textContent='Test z samego MR6400, nie z komputera. Brak ping nie zawsze oznacza awarię. Adres LAN można sprawdzić kablem ze statycznym IP komputera.';
+    } catch(e) {status.textContent='Błąd diagnostyki: '+e.message;}
+  };
+  const box=card('Dostęp do głównego routera i WWW',button('Sprawdź adresy i dostęp',check),result,status);
+  if(auto) check();
+  return box;
+}
 function wispDiagnostics(auto) {
   const report=node('div'), note=node('p','Test dotyczy zastosowanej konfiguracji, nie niezapisanych haseł.');
   const resultLabel=v=>v===true?'OK':v===false?'Niepotwierdzone':'Oczekuje';
@@ -236,13 +250,14 @@ async function settings(tab) {
   const choices = dns ? {
     auto:'Automatycznie od dostawcy',cloudflare:'Cloudflare · 1.1.1.1',quad9:'Quad9 · 9.9.9.9',google:'Google · 8.8.8.8'
   } : {
-    router:'Router • WAN kablowy',sim:'Router • tylko SIM / LTE',ap:'AP • kabel LAN do LAN',wds:'AP • Wi-Fi WDS, jedna sieć',wisp:'Wi-Fi → AP + LAN • internet z innego AP (WISP)',backup:'Router • awaryjna SIM',balance:'Router • pomocnicza SIM'
+    router:'Router • WAN kablowy',sim:'Router • tylko SIM / LTE',ap:'AP • kabel LAN do LAN',wds:'AP • Wi-Fi WDS, jedna sieć',relay:'AP • Wi-Fi Relay, jedna sieć (bez WDS)',wisp:'Wi-Fi → AP + LAN • internet z innego AP (WISP)',backup:'Router • awaryjna SIM',balance:'Router • pomocnicza SIM'
   };
   const hints = {
     router:'Włącza WAN i wyłącza automatyczne łączenie QMI. Ustawienia operatora zostają zapisane.',
     sim:'Internet przez kartę SIM. Wyłącza automatyczny start kablowego WAN i WAN6.',
-    ap:'Połącz urządzenia LAN do LAN dopiero po zmianie adresu i wyłączeniu DHCP. Klienci otrzymają ustawienia od głównego routera. Jeśli chcesz połączyć routery przez Wi-Fi, wybierz AP • Wi-Fi WDS.',
-    wds:'Most WDS wymaga obsługi trybu czteroadresowego po obu stronach. Wybierz sieć głównego routera. Nie łącz równocześnie routerów kablem. DHCP zapewnia główny router. W razie braku WDS użyj kabla lub WISP.',
+    ap:'Połącz kabel głównego routera dopiero po zastosowaniu ustawień. Klienci otrzymają DHCP od głównego routera. Port WAN zostanie dołączony do LAN, jeśli jest osobnym bezpiecznym urządzeniem.',
+    wds:'Most WDS wymaga obsługi trybu czteroadresowego po obu stronach. Wybierz sieć głównego routera. Nie łącz równocześnie routerów kablem. DHCP zapewnia główny router. W razie braku WDS wybierz Wi-Fi Relay (IPv4).',
+    relay:'Zwykły klient Wi-Fi + relayd IPv4, bez WDS. Klienci AP/LAN otrzymują DHCP od głównego routera. MR6400 ma adres w jego sieci i awaryjny adres LAN w osobnej podsieci. Używaj tylko z zaufanym głównym routerem. Odłącz kabel do głównego routera.',
     wisp:'Pobiera internet z głównego AP przez Wi-Fi, udostępnia go własnym klientom Wi-Fi i LAN. NAT i DHCP LAN są konfigurowane automatycznie. Podłącz komputer kablem LAN, odłącz kabel do głównego routera i wybierz osobną podsieć LAN. Kreator włączy DHCP dla klientów LAN i lokalnego Wi-Fi. Zasięg i przepustowość zależą od wspólnego kanału radia.',
     backup:'WAN ma priorytet. Po trzech nieudanych testach mwan3 kieruje nowe połączenia IPv4 na LTE. Po powrocie WAN wraca do kabla. Testy zużywają dane SIM.',
     balance:'Nowe połączenia IPv4 są rozdzielane w proporcji około 3 do 1 na korzyść WAN. SIM zużywa dane także przy sprawnym WAN. Pojedynczy transfer nie sumuje prędkości.'
@@ -264,12 +279,15 @@ async function settings(tab) {
     field.append(control);
     return {field,control};
   }
-  const ip=input('Adres tego MR6400 • /24','192.168.1.220');
+  const ip=input('Adres zarządzania MR6400 • /24','192.168.1.220');
   const gateway=input('Adres głównego routera','192.168.1.1');
   const password=input('Hasło Wi-Fi głównego routera','','password');
   password.control.autocomplete='new-password';
   const address=node('div'), wifi=node('div'), found=node('select'), scanStatus=node('p');
-  address.append(ip.field,gateway.field,node('p','To przykładowe adresy. Sprawdź, czy adres jest wolny i poza pulą DHCP. Po zmianie otwórz nowy adres routera i potwierdź ustawienia. Pracuj po kablu LAN.'));
+  const fallback=node('p');
+  const updateFallback=()=>{fallback.textContent=select.value==='relay'?'Awaryjny LAN (statyczny adres komputera z tej podsieci): '+(gateway.control.value.startsWith('192.168.2.')?'192.168.3.1':'192.168.2.1'):' ';};
+  gateway.control.oninput=updateFallback;
+  address.append(ip.field,gateway.field,fallback,node('p','To przykładowe adresy. Sprawdź, czy adres jest wolny i poza pulą DHCP. Po zmianie otwórz nowy adres routera i potwierdź ustawienia. Pracuj po kablu LAN.'));
   found.setAttribute('aria-label','Znalezione sieci');
   const savedSta=dns?null:mrsetup.station();
   const reuse=node('input'), reuseLabel=node('label',' Użyj zapisanej sieci • '+(savedSta?.ssid || ''));
@@ -338,19 +356,20 @@ async function settings(tab) {
   let previous='';
   select.onchange = () => {
     const m=select.value;
-    address.hidden=!['ap','wds','wisp'].includes(m);
-    wifi.hidden=!['wds','wisp'].includes(m);
+    address.hidden=!['ap','wds','wisp','relay'].includes(m);
+    wifi.hidden=!['wds','wisp','relay'].includes(m);
+    updateFallback();
     if (m==='wisp' && previous!=='wisp') ip.control.value='192.168.2.1';
     if (previous==='wisp' && m!=='wisp') ip.control.value='192.168.1.220';
     previous=m;
-    profileLabel.hidden=m!=='wisp' || profile.options.length<=1;
-    if(m!=='wisp') profile.value='';
-    reuseLabel.hidden=!(m==='wisp' && savedSta?.ssid);
+    profileLabel.hidden=wifi.hidden || profile.options.length<=1;
+    if(wifi.hidden) profile.value='';
+    reuseLabel.hidden=!(!wifi.hidden && savedSta?.ssid);
     reuse.checked=!reuseLabel.hidden && profile.options.length<=1;
-    local.hidden=m!=='wisp';
+    local.hidden=wifi.hidden;
     reuse.onchange();
     if (!wifi.hidden && !reuse.checked && results.length===0 && !scan.disabled &&
-        (m!=='wisp' || profile.options.length<=1)) scan.click();
+        (m==='wds' || profile.options.length<=1)) scan.click();
     field.hidden = !['backup','balance','sim'].includes(select.value);
     hint.textContent = dns ? 'Zmienia przekazywanie zapytań DNS przez dnsmasq dla klientów korzystających z routera. Nie aktualizuje nazwy DDNS.' : hints[select.value] || 'Połącz się przez LAN i wykonaj kopię ustawień przed zmianą trybu.';
   };
@@ -361,10 +380,10 @@ async function settings(tab) {
       if (Object.keys(await uci.changes()).length) throw Error('Najpierw zastosuj lub wycofaj oczekujące zmiany w LuCI.');
       if (dns) mrsetup.dns(select.value);
       else {
-        if (!address.hidden && !window.confirm('Zmiana adresu LAN na '+ip.control.value+'. Sprawdź adres i połączenie kablowe. Przejść do podglądu?')) return;
+        if (!address.hidden && !window.confirm('Adres zarządzania: '+ip.control.value+'. '+(select.value==='relay'?'Awaryjny LAN: '+(gateway.control.value.startsWith('192.168.2.')?'192.168.3.1':'192.168.2.1')+'. Zaufana sieć IPv4, bez WDS. ':'')+'Sprawdź, czy adres jest wolny. Przejść do podglądu?')) return;
         mrsetup.mode(select.value,apn.value.trim(),{ip:ip.control.value.trim(),gateway:gateway.control.value.trim(),
-          profile:select.value==='wisp' ? profile.value : '',reuse:reuse.checked,bss:results[found.value],lock:lock.checked,key:password.control.value,
-          localAp:select.value==='wisp' ? {section:apChoice.value,change:changeAP.checked,ssid:apSsid.control.value,key:apKey.control.value} : undefined});
+          profile:!wifi.hidden ? profile.value : '',reuse:reuse.checked,bss:results[found.value],lock:lock.checked,key:password.control.value,
+          localAp:!wifi.hidden ? {section:apChoice.value,change:changeAP.checked,ssid:apSsid.control.value,key:apKey.control.value} : undefined});
         password.control.value=''; apKey.control.value='';
       }
       await uci.save();
@@ -413,7 +432,7 @@ async function settings(tab) {
         } catch(e) { result.textContent='Nie udało się wykonać testu. '+e.message; }
       }),result);
   }
-  return grid(card(dns?'Serwery DNS':'Jak ma działać router?',current,select,hint,field,address,wifi,review,priorities,status),detail,...(!dns?[wispDiagnostics(saved==='wisp')]:[]));
+  return grid(card(dns?'Serwery DNS':'Jak ma działać router?',current,select,hint,field,address,wifi,review,priorities,status),detail,...(!dns?[accessDiagnostics(['ap','wds','relay','wisp'].includes(saved)),wispDiagnostics(saved==='wisp')]:[]));
 }
 
 return baseclass.extend({

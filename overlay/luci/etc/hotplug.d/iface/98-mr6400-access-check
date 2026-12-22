@@ -1,0 +1,16 @@
+# Run after relevant links are up; leave custom firewall and addresses unchanged.
+[ "$ACTION" = ifup ] || return 0
+case "$(uci -q get mrsetup.main.mode):$INTERFACE" in
+    ap:lan|wds:lan|relay:mr_relay_wan) ;;
+    wisp:wifi[1-9]*) [ "$INTERFACE" = "$(uci -q get wireless.mr_uplink.network)" ] || return 0;;
+    *) return 0;;
+esac
+(
+    lock=/tmp/mr6400-access-check.lock
+    mkdir "$lock" 2>/dev/null || exit 0
+    trap 'rmdir "$lock"' EXIT
+    trap 'exit 1' INT TERM HUP
+    sleep 4
+    result="$(/usr/sbin/mr6400-access-check)" || exit 1
+    logger -t mr6400-access-check "$result"
+) </dev/null >/dev/null 2>&1 &
