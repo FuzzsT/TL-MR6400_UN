@@ -11,6 +11,32 @@ assert 'admin/status/mrddns' not in menu
 acl=json.loads(Path('overlay/luci/usr/share/rpcd/acl.d/luci-mr6400.json').read_text())
 for access in ['read','write']:
     assert acl['mr6400-config'][access]['uci']==['mrsetup']
+# Verify that every custom landing-page link resolves to a registered view
+# and that the required ACL groups are shipped with the firmware.
+from html.parser import HTMLParser
+
+class LandingLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.routes = set()
+
+    def handle_starttag(self, tag, attrs):
+        href = dict(attrs).get('href') or ''
+        if tag == 'a' and href.startswith('/cgi-bin/luci/admin/'):
+            self.routes.add(href.removeprefix('/cgi-bin/luci/'))
+
+landing = LandingLinks()
+landing.feed(Path('overlay/gui/www/index.html').read_text())
+assert 'admin/status/easy' in landing.routes
+for route in landing.routes:
+    assert route in menu, f'Unregistered landing route: {route}'
+    action = menu[route]['action']
+    assert action['type'] == 'view'
+    assert (base/'view'/(action['path']+'.js')).is_file(), route
+    groups = menu[route].get('depends', {}).get('acl', [])
+    assert groups, f'Missing ACL dependency: {route}'
+    for group in groups:
+        assert group in acl, f'Missing ACL group: {group}'
 views={}
 for key in ('easy','mrsetup','mrdns'):
     path=menu['admin/status/'+key]['action']['path']
