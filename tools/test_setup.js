@@ -197,3 +197,14 @@ assert.equal(db.dhcp.lan.dhcpv6,'server');
 assert.equal(db.dhcp.lan.ndp,undefined);
 assert.equal(db.network.wan6.auto,undefined);
 console.log('Repeated AP setup repairs drift and preserves router settings OK');
+
+// Reapplying AP settings must preserve the management address and rescue alias.
+reset();
+setup.mode('ap','',{...bridge(),rescue:true});
+setup.mode('ap','',{...bridge(),rescue:true});
+assert.deepEqual(db.network.lan.ipaddr,['192.168.1.220/24','169.254.64.1/16']);
+assert.equal(db.network.lan.gateway,'192.168.1.1');
+assert.equal(db.dhcp.lan.ignore,'1');
+setup.mode('ap','',{...bridge(),rescue:false});
+assert.deepEqual(db.network.lan.ipaddr,['192.168.1.220/24']);
+console.log('Repeated AP management and rescue toggle OK');
