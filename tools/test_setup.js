@@ -208,3 +208,24 @@ assert.equal(db.dhcp.lan.ignore,'1');
 setup.mode('ap','',{...bridge(),rescue:false});
 assert.deepEqual(db.network.lan.ipaddr,['192.168.1.220/24']);
 console.log('Repeated AP management and rescue toggle OK');
+
+
+reset();
+const apBase={'.type':'wifi-iface',mode:'ap',device:'radio0',network:'lan',wmm:'0',encryption:'psk2'};
+db.wireless.local={...apBase};
+db.wireless.localList={...apBase,network:['lan']};
+db.wireless.guest={...apBase,network:'guest'};
+db.wireless.mixed={...apBase,network:['lan','guest']};
+db.wireless.disabled={...apBase,disabled:'1'};
+db.wireless.defaultWmm={...apBase,wmm:undefined};
+setup.mode('ap','',bridge());
+assert.equal(db.wireless.local.wmm,'1');
+assert.equal(db.wireless.localList.wmm,'1');
+for (const name of ['guest','mixed','disabled']) assert.equal(db.wireless[name].wmm,'0');
+assert.equal(db.wireless.defaultWmm.wmm,undefined);
+assert.equal(db.wireless.local.encryption,'psk2');
+assert.equal(db.network.lan.ipaddr,'192.168.1.220');
+db.wireless.local.wmm='0';
+setup.mode('ap','',bridge());
+assert.equal(db.wireless.local.wmm,'1');
+console.log('AP WMM regression OK');
