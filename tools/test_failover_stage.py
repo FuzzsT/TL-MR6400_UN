@@ -1,0 +1,46 @@
+import os
+import pathlib
+import subprocess
+import tempfile
+import unittest
+
+HELPER = pathlib.Path("overlay/luci/usr/sbin/mr6400-failover-stage").resolve()
+
+class Stage(unittest.TestCase):
+    def test_preview(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            for name, body in {
+                "mr6400-failover-preflight": '[ "$1" = wifi2 ]',
+                "uci": '''printf '%s\\n' "$*" >> "$LOG"
+case "$*" in
+    *commit*|*reload*) exit 99 ;;
+    *get*mr_saved_wifi2.ssid) echo Test ;;
+    *get*mr_saved_wifi2.key) echo testpassword ;;
+    *get*mr_saved_wifi2.encryption) echo psk2 ;;
+    *get*mr_saved_wifi2.ieee80211w) exit 1 ;;
+    -P*get*mr_uplink.network) echo wifi2 ;;
+    *get*mr_uplink.network) echo wifi1 ;;
+    -P*set*|-P*delete*) exit 0 ;;
+    *) exit 1 ;;
+esac'''
+            }.items():
+                p = root / name
+                p.write_text("#!/bin/sh\n"+body+"\n")
+                p.chmod(0o755)
+            env = dict(os.environ, PATH=d+":"+os.environ["PATH"], LOG=str(root/"log"))
+            r = subprocess.run(["sh",str(HELPER),"wifi2"],env=env,capture_output=True,text=True,timeout=5)
+            self.assertEqual(r.returncode,0,r.stderr)
+            self.assertEqual(r.stdout.strip(),"staged-preview")
+            log = (root/"log").read_text()
+            self.assertNotIn("commit",log)
+            self.assertNotIn("reload",log)
+            self.assertIn("network.wifi1.auto=0",log)
+            self.assertIn("network.wifi2.auto=1",log)
+            self.assertIn("delete wireless.mr_uplink.bssid",log)
+            for line in log.splitlines():
+                if " set " in line or " delete " in line:
+                    self.assertTrue(line.startswith("-P "),line)
+
+if __name__ == "__main__":
+    unittest.main()
