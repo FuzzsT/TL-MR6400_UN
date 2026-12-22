@@ -11,7 +11,7 @@ on:
       imagebuilder_sha256:
         description: Expected SHA-256 from official ramips/mt76x8 snapshot index (required if snapshot has rotated)
         type: string
-        default: '1d71bd358e37555659993abdfc101b634fba16456b2c3e299e6fd3d35421b96b'
+        default: 'b44db76b3c04bc023caf24b9a1488e8d9eddbbcd3c1f7e015c1bf26b9b20ed65'
 permissions:
   contents: read
 concurrency:
@@ -29,7 +29,7 @@ jobs:
     env:
       BASE: https://downloads.openwrt.org/snapshots/targets/ramips/mt76x8
       ARCHIVE: openwrt-imagebuilder-ramips-mt76x8.Linux-x86_64.tar.zst
-      EXPECTED_SHA: ${{ inputs.imagebuilder_sha256 || '1d71bd358e37555659993abdfc101b634fba16456b2c3e299e6fd3d35421b96b' }}
+      EXPECTED_SHA: ${{ inputs.imagebuilder_sha256 || 'b44db76b3c04bc023caf24b9a1488e8d9eddbbcd3c1f7e015c1bf26b9b20ed65' }}
       VARIANT: ${{ matrix.variant }}
       PROFILE: tplink_tl-mr6400-v7
     steps:
