@@ -8,7 +8,7 @@
 
 const methods = {};
 for (const [method, params] of Object.entries({
-  carrier: [], signal: [], probe: [], reconnect: [], dnsLocal: [], dnsPublic: [], inbox: ['store'], message: ['store','id'], send: ['number','body']
+  carrier: [], signal: [], probe: [], reconnect: [], dnsLocal: [], dnsPublic: [], wifiCheck: [], inbox: ['store'], message: ['store','id'], send: ['number','body']
 })) methods[method] = rpc.declare({ object: 'mr6400', method, params, reject: true });
 
 async function request(method, ...args) {
@@ -125,7 +125,7 @@ async function loadConfigs(names) {
   }));
 }
 async function wifiPage(show) {
-  await loadConfigs(['wireless','network']);
+  await loadConfigs(['wireless','network','mrsetup']);
   const conf=uci.get('wireless','radio0') || {};
   const uplink=mrsetup.station();
   const managed=uplink?.mode==='sta';
@@ -194,7 +194,39 @@ async function wifiPage(show) {
       } else if (n.getMode()==='ap') detail.append(row('Sieć lokalna',n.isUp()?n.getActiveSSID():'Nieaktywna'));
     }
   } catch(e) { detail.append(node('p','Nie można odczytać stanu radia. '+e.message)); }
-  return grid(info,mapping,card('Sieci w pobliżu',scan,link('Konfiguruj połączenie ↗','status/mrsetup'),nearby),recovery);
+  return grid(info,mapping,card('Sieci w pobliżu',scan,link('Konfiguruj połączenie ↗','status/mrsetup'),nearby),recovery,...(uci.get('mrsetup','main','mode')==='wisp'?[wispDiagnostics(true)]:[]));
+}
+
+function wispDiagnostics(auto) {
+  const report=node('div'), note=node('p','Test dotyczy zastosowanej konfiguracji, nie niezapisanych haseł.');
+  const resultLabel=v=>v===true?'OK':v===false?'Niepotwierdzone':'Oczekuje';
+  let running=false;
+  async function check() {
+    if(running) return;
+    running=true;
+    try {
+      for(let attempt=0;attempt<3;attempt++) {
+        note.textContent='Sprawdzanie połączenia WISP • próba '+(attempt+1)+' z 3';
+        const r=await request('wifiCheck');
+        report.replaceChildren(row('Hasło / uwierzytelnienie WPA',({
+          confirmed:'Potwierdzone połączenie WPA',pending:'Trwa łączenie',unconfirmed:'Niepotwierdzone — sprawdź hasło i zasięg',
+          mismatch:'Połączono z innym AP',not_ready:'Interfejs niegotowy',not_configured:'Najpierw zastosuj WISP'
+        })[r.auth] || 'Brak potwierdzenia'),
+          row('Adres IPv4 uplinku',resultLabel(r.dhcp)),row('Brama / trasa domyślna',resultLabel(r.route)),
+          row('Internet przez Wi-Fi (ICMP)',resultLabel(r.internet)),
+          row('Lokalny AP',resultLabel(r.local_ap)),row('LAN IPv4',resultLabel(r.lan)),row('Konfiguracja DHCP LAN',resultLabel(r.dhcp_lan)),
+          row('Firewall • strefy, NAT i forwarding',resultLabel(r.firewall_config)),
+          row('Reguły nftables • ścieżka WAN',r.firewall_runtime==='verified'?'Ścieżka wykryta':r.firewall_runtime==='waiting'?'Oczekuje na uplink':'Niepotwierdzona'));
+        if(r.auth==='not_configured' || r.auth==='mismatch' || (r.auth==='confirmed' && r.dhcp && r.route)) break;
+        if(attempt<2) await new Promise(resolve=>setTimeout(resolve,3000));
+      }
+      note.textContent='Brak uwierzytelnienia nie rozstrzyga, czy hasło jest błędne. Sprawdź klientów LAN/AP osobno; test reguł nie gwarantuje przepływu całego ruchu.';
+    } catch(e) { note.textContent='Nie można odczytać diagnostyki: '+e.message; }
+    finally { running=false; }
+  }
+  const box=card('Test Wi-Fi → AP + LAN',button('Sprawdź połączenie i firewall',check),report,note);
+  if(auto) check();
+  return box;
 }
 
 async function settings(tab) {
@@ -204,14 +236,14 @@ async function settings(tab) {
   const choices = dns ? {
     auto:'Automatycznie od dostawcy',cloudflare:'Cloudflare · 1.1.1.1',quad9:'Quad9 · 9.9.9.9',google:'Google · 8.8.8.8'
   } : {
-    router:'Router • WAN kablowy',sim:'Router • tylko SIM / LTE',ap:'AP • kabel LAN do LAN',wds:'AP • Wi-Fi WDS, jedna sieć',wisp:'Router • internet z Wi-Fi (WISP)',backup:'Router • awaryjna SIM',balance:'Router • pomocnicza SIM'
+    router:'Router • WAN kablowy',sim:'Router • tylko SIM / LTE',ap:'AP • kabel LAN do LAN',wds:'AP • Wi-Fi WDS, jedna sieć',wisp:'Wi-Fi → AP + LAN • internet z innego AP (WISP)',backup:'Router • awaryjna SIM',balance:'Router • pomocnicza SIM'
   };
   const hints = {
     router:'Włącza WAN i wyłącza automatyczne łączenie QMI. Ustawienia operatora zostają zapisane.',
     sim:'Internet przez kartę SIM. Wyłącza automatyczny start kablowego WAN i WAN6.',
     ap:'Połącz urządzenia LAN do LAN dopiero po zmianie adresu i wyłączeniu DHCP. Klienci otrzymają ustawienia od głównego routera. Jeśli chcesz połączyć routery przez Wi-Fi, wybierz AP • Wi-Fi WDS.',
     wds:'Most WDS wymaga obsługi trybu czteroadresowego po obu stronach. Wybierz sieć głównego routera. Nie łącz równocześnie routerów kablem. DHCP zapewnia główny router. W razie braku WDS użyj kabla lub WISP.',
-    wisp:'Klient Wi-Fi z NAT i własnym DHCP. Podłącz komputer kablem LAN, odłącz kabel do głównego routera i wybierz osobną podsieć LAN. Kreator włączy DHCP dla klientów LAN i lokalnego Wi-Fi. Zasięg i przepustowość zależą od wspólnego kanału radia.',
+    wisp:'Pobiera internet z głównego AP przez Wi-Fi, udostępnia go własnym klientom Wi-Fi i LAN. NAT i DHCP LAN są konfigurowane automatycznie. Podłącz komputer kablem LAN, odłącz kabel do głównego routera i wybierz osobną podsieć LAN. Kreator włączy DHCP dla klientów LAN i lokalnego Wi-Fi. Zasięg i przepustowość zależą od wspólnego kanału radia.',
     backup:'WAN ma priorytet. Po trzech nieudanych testach mwan3 kieruje nowe połączenia IPv4 na LTE. Po powrocie WAN wraca do kabla. Testy zużywają dane SIM.',
     balance:'Nowe połączenia IPv4 są rozdzielane w proporcji około 3 do 1 na korzyść WAN. SIM zużywa dane także przy sprawnym WAN. Pojedynczy transfer nie sumuje prędkości.'
   };
@@ -253,8 +285,34 @@ async function settings(tab) {
     if (/^wifi[1-9][0-9]*$/.test(p.network) && p.ssid)
       profile.add(new Option(p.network+' • '+p.ssid,p.network));
   profileLabel.append(profile);
-  reuse.onchange=()=>{if(reuse.checked) profile.value=''; credentials.hidden=reuse.checked || !!profile.value;};
-  profile.onchange=()=>{if(profile.value) reuse.checked=false; credentials.hidden=reuse.checked || !!profile.value;};
+  const local=node('div'), apChoice=node('select'), apLabel=node('label','Lokalny punkt dostępowy AP');
+  apChoice.setAttribute('aria-label','Lokalny AP LAN');
+  const aps=dns?[]:mrsetup.localAPs();
+  for(const a of aps) apChoice.add(new Option(a.ssid || a.section,a.section));
+  if(!aps.length) apChoice.add(new Option('Utwórz nowy lokalny AP',''));
+  const selectedAP=aps.find(a=>a.secure) || aps[0];
+  if(selectedAP) apChoice.value=selectedAP.section;
+  apLabel.append(apChoice);
+  const changeAP=node('input'), changeLabel=node('label',' Ustaw nazwę i hasło lokalnej sieci');
+  changeAP.type='checkbox'; changeLabel.prepend(changeAP);
+  const apFields=node('div'), apSsid=input('Nazwa lokalnej Wi-Fi','MR6400-AP'), apKey=input('Hasło lokalnej Wi-Fi','','password');
+  apKey.control.autocomplete='new-password';
+  apFields.append(apSsid.field,apKey.field,node('p','Zabezpieczenie WPA2. Hasło lokalne jest niezależne od hasła głównego AP.'));
+  function apSelection(){
+    const a=aps.find(p=>p.section===apChoice.value);
+    changeAP.checked=!a?.secure;
+    changeAP.disabled=!a?.secure;
+    apSsid.control.value=a?.ssid || 'MR6400-AP';
+    apKey.control.value='';
+    apFields.hidden=!changeAP.checked;
+  }
+  apChoice.onchange=apSelection;
+  changeAP.onchange=()=>{apFields.hidden=!changeAP.checked;};
+  apSelection();
+  local.append(node('h3','Twoja sieć Wi-Fi + LAN'),apLabel,changeLabel,apFields);
+  
+  reuse.onchange=()=>{if(reuse.checked) profile.value=''; credentials.hidden=reuse.checked || !!profile.value; if(credentials.hidden) password.control.value='';};
+  profile.onchange=()=>{if(profile.value) reuse.checked=false; credentials.hidden=reuse.checked || !!profile.value; if(credentials.hidden) password.control.value='';};
   let results=[];
   const scan=button('Skanuj Wi-Fi',async()=>{
     results=[];
@@ -268,14 +326,14 @@ async function settings(tab) {
         option.disabled=!ok;
         found.add(option);
       });
-      scanStatus.textContent='Znaleziono sieci: '+results.length+'. Skan nie sprawdza obsługi WDS.';
+      scanStatus.textContent='Znaleziono sieci: '+results.length+'. Skan nie sprawdza hasła ani obsługi WDS.';
     } catch(e) { scanStatus.textContent=e.message; }
   });
   const lock=node('input'), lockLabel=node('label','Połącz tylko z tym punktem (BSSID)');
   lock.type='checkbox';
   lockLabel.prepend(lock);
-  wifi.append(profileLabel,reuseLabel,credentials);
-  credentials.append(scan,scanStatus,found,password.field,lockLabel,node('p','Domyślnie router szuka zapisanej sieci na wszystkich dostępnych kanałach. Blokadę zaznacz tylko wtedy, gdy chcesz używać konkretnego punktu.'));
+  wifi.append(profileLabel,reuseLabel,credentials,local);
+  credentials.append(scan,scanStatus,found,password.field,lockLabel,node('p','Hasło sprawdzane jest faktycznie po zastosowaniu konfiguracji. Aby poprawić zapisane hasło, wybierz nową sieć ze skanu i wpisz nowe hasło. Domyślnie router szuka zapisanej sieci na wszystkich dostępnych kanałach. Blokadę zaznacz tylko wtedy, gdy chcesz używać konkretnego punktu.'));
 
   let previous='';
   select.onchange = () => {
@@ -288,9 +346,11 @@ async function settings(tab) {
     profileLabel.hidden=m!=='wisp' || profile.options.length<=1;
     if(m!=='wisp') profile.value='';
     reuseLabel.hidden=!(m==='wisp' && savedSta?.ssid);
-    reuse.checked=!reuseLabel.hidden;
+    reuse.checked=!reuseLabel.hidden && profile.options.length<=1;
+    local.hidden=m!=='wisp';
     reuse.onchange();
-    if (!wifi.hidden && !reuse.checked && results.length===0 && !scan.disabled) scan.click();
+    if (!wifi.hidden && !reuse.checked && results.length===0 && !scan.disabled &&
+        (m!=='wisp' || profile.options.length<=1)) scan.click();
     field.hidden = !['backup','balance','sim'].includes(select.value);
     hint.textContent = dns ? 'Zmienia przekazywanie zapytań DNS przez dnsmasq dla klientów korzystających z routera. Nie aktualizuje nazwy DDNS.' : hints[select.value] || 'Połącz się przez LAN i wykonaj kopię ustawień przed zmianą trybu.';
   };
@@ -303,8 +363,9 @@ async function settings(tab) {
       else {
         if (!address.hidden && !window.confirm('Zmiana adresu LAN na '+ip.control.value+'. Sprawdź adres i połączenie kablowe. Przejść do podglądu?')) return;
         mrsetup.mode(select.value,apn.value.trim(),{ip:ip.control.value.trim(),gateway:gateway.control.value.trim(),
-          profile:select.value==='wisp' ? profile.value : '',reuse:reuse.checked,bss:results[found.value],lock:lock.checked,key:password.control.value});
-        password.control.value='';
+          profile:select.value==='wisp' ? profile.value : '',reuse:reuse.checked,bss:results[found.value],lock:lock.checked,key:password.control.value,
+          localAp:select.value==='wisp' ? {section:apChoice.value,change:changeAP.checked,ssid:apSsid.control.value,key:apKey.control.value} : undefined});
+        password.control.value=''; apKey.control.value='';
       }
       await uci.save();
       await ui.changes.init();
@@ -316,7 +377,7 @@ async function settings(tab) {
   if (!dns) {
     const saved=uci.sections('wireless','mrprofile').filter(p=>/^wifi[1-9][0-9]*$/.test(p.network));
     if (saved.length) {
-      priorities.append(node('h3','Priorytety zapisanych sieci'),node('p','Niższa liczba = wyższy priorytet. Automatyczne przełączanie nie jest jeszcze aktywne.'));
+      priorities.append(node('h3','Priorytety zapisanych sieci'),node('p','Niższa liczba = wyższy priorytet. Automatyczne przełączanie wymaga jawnego włączenia usługi.'));
       for (const p of saved) {
         const f=input(p.network+' • '+p.ssid,p.priority || '100','number');
         f.control.min='1'; f.control.max='999'; f.control.step='1';
@@ -352,7 +413,7 @@ async function settings(tab) {
         } catch(e) { result.textContent='Nie udało się wykonać testu. '+e.message; }
       }),result);
   }
-  return grid(card(dns?'Serwery DNS':'Jak ma działać router?',current,select,hint,field,address,wifi,review,priorities,status),detail);
+  return grid(card(dns?'Serwery DNS':'Jak ma działać router?',current,select,hint,field,address,wifi,review,priorities,status),detail,...(!dns?[wispDiagnostics(saved==='wisp')]:[]));
 }
 
 return baseclass.extend({

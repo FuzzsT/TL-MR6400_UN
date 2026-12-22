@@ -31,6 +31,27 @@ function station() {
   return enabled.length===1 ? enabled[0] : all.length===1 ? all[0] :
     enabled.length===0 ? all.find(s=>s['.name']==='mr_uplink') : null;
 }
+const validKey = k => typeof k==='string' && (/^[\x20-\x7e]{8,63}$/.test(k) || /^[a-f0-9]{64}$/i.test(k));
+const validSSID = s => typeof s==='string' && s.length>0 && !/[\x00-\x1f\x7f]/.test(s) && new TextEncoder().encode(s).length<=32;
+const secureAP = p => validSSID(p.ssid) && ['psk2','psk2+ccmp','sae','sae-mixed'].includes(p.encryption) && validKey(p.key);
+const localAPs = () => uci.sections('wireless','wifi-iface').filter(s=>s.mode==='ap' && s.device==='radio0' &&
+  list(s.network).length===1 && list(s.network)[0]==='lan' && /^[a-zA-Z0-9_]+$/.test(s['.name']));
+function localAPPlan(opt) {
+  if (!opt.localAp) return null;
+  const a=opt.localAp, aps=localAPs(), existing=aps.find(p=>p['.name']===a.section);
+  const upstream=savedProfile(opt)?.ssid || (opt.reuse ? station()?.ssid : opt.bss?.ssid);
+  if (!existing && (a.section || aps.length || uci.get('wireless','mr_local_ap')))
+    throw Error('Wybierz istniejący lokalny AP LAN. Nie zmieniono sieci gościnnych.');
+  if (a.change===false) {
+    if (!existing || !secureAP(existing) || existing.ssid===upstream)
+      throw Error('Ustaw bezpieczną nazwę i hasło lokalnej sieci, różną od sieci głównej.');
+    return {section:existing['.name'],create:false,values:{disabled:'0'}};
+  }
+  if (a.change!==true || !validSSID(a.ssid) || a.ssid===upstream || !validKey(a.key))
+    throw Error('Lokalny AP: nazwa 1–32 bajty, inna niż uplink; hasło WPA2 8–63 znaki lub 64 znaki hex.');
+  return {section:existing?.['.name'] || 'mr_local_ap',create:!existing,
+    values:{device:'radio0',mode:'ap',network:'lan',ssid:a.ssid,key:a.key,encryption:'psk2',ieee80211w:null,disabled:'0'}};
+}
 function savedProfile(opt) {
   return opt.profile ? uci.get('wireless','mr_saved_'+opt.profile) : null;
 }
@@ -80,12 +101,12 @@ function checkLink(mode,opt,lan,zone) {
       throw Error('Brak zgodnego profilu osobistego WPA2/WPA3. Wybierz sieć ze skanu.');
     return;
   }
-  if (!bss?.ssid || !/^([a-f0-9]{2}:){5}[a-f0-9]{2}$/i.test(bss.bssid) ||
+  if (!validSSID(bss?.ssid) || !/^([a-f0-9]{2}:){5}[a-f0-9]{2}$/i.test(bss.bssid) ||
       !Number.isInteger(+bss.channel) || +bss.channel<1 || +bss.channel>13 ||
       !bss.encryption?.wpa?.includes(2) || !bss.encryption.authentication?.includes('psk'))
     throw Error('Wybierz sieć WPA2-Personal z listy.');
-  if (typeof key!=='string' || !/^[\x20-\x7e]{8,63}$/.test(key))
-    throw Error('Wpisz klucz WPA2 od 8 do 63 znaków ASCII.');
+  if (!validKey(key))
+    throw Error('Wpisz klucz WPA2 od 8 do 63 znaków ASCII lub 64 znaki hex.');
 }
 function configureLink(mode,opt,zone) {
   const prev=read('mode');
@@ -181,6 +202,7 @@ function configureLink(mode,opt,zone) {
 
 return baseclass.extend({
   station,
+  localAPs() { return localAPs().map(p=>({section:p['.name'],ssid:p.ssid || '',secure:secureAP(p)})); },
   failoverCandidates(active) {
     if (read('mode')!=='wisp') return [];
     const zones=uci.sections('firewall','zone');
@@ -255,6 +277,14 @@ return baseclass.extend({
     if (mode==='wisp' && (sim==='mrwifi' || zones.some(z=>z.name!=='wan' && list(z.network).includes('mrwifi'))))
       throw Error('Interfejs mrwifi jest już używany poza strefą WAN.');
     checkLink(mode,opt,lan,zone);
+    const plan=mode==='wisp' ? localAPPlan(opt) : null;
+    if (mode==='wisp') {
+      const lans=zones.filter(z=>z.name==='lan');
+      if (zones.filter(z=>z.name==='wan').length!==1 || (plan && (list(zone?.masq_src).length || list(zone?.masq_dest).length)) || (plan && (lans.length!==1 || !list(lans[0].network).includes('lan'))) ||
+          zones.some(z=>z.name!=='lan' && list(z.network).includes('lan')) ||
+          uci.get('firewall','mr_wisp_forward') && !uci.sections('firewall','forwarding').some(f=>f['.name']==='mr_wisp_forward' && f.src==='lan' && f.dest==='wan'))
+        throw Error('Konflikt stref LAN/WAN lub reguły przekazywania. Sprawdź firewall w LuCI.');
+    }
     configureLink(mode,opt,zone);
     if (useSim) {
       if (!qmis.length) {
@@ -298,12 +328,18 @@ return baseclass.extend({
       const aps=uci.sections('wireless','wifi-iface').filter(s=>s.mode==='ap' &&
         s.device==='radio0' && list(s.network).length===1 && list(s.network)[0]==='lan');
       const local=aps.length===1 ? aps[0] : null;
-      if (local && local.ssid && ['psk2','psk2+ccmp','sae','sae-mixed'].includes(local.encryption) &&
-          typeof local.key==='string' && (/^[\x20-\x7e]{8,63}$/.test(local.key) || /^[a-f0-9]{64}$/i.test(local.key))) {
+      if (plan) {
+        if (plan.create) uci.add('wireless','wifi-iface',plan.section);
+        write('wireless',plan.section,plan.values);
+        write('wireless','radio0',{disabled:'0'});
+        write('mrsetup','main',{wisp_ap:plan.section});
+      } else if (local && secureAP(local)) {
         write('wireless',local['.name'],{disabled:'0'});
         write('wireless','radio0',{disabled:'0'});
-      }
+        if (mode==='wisp') write('mrsetup','main',{wisp_ap:local['.name']});
+      } else if (mode==='wisp') write('mrsetup','main',{wisp_ap:null});
     }
+    if (mode!=='wisp') write('mrsetup','main',{wisp_ap:null});
     write('mrsetup','main',{mode});
   }
 });

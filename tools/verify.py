@@ -72,7 +72,7 @@ def validate(out, fwtool, variant, common, luci, gui):
         require(any(line.startswith("c") and line.endswith("/dev/console") for line in listing),"Missing console")
         if variant != "lowram-headless":
             require(any(line.startswith("-rwx") and line.endswith("/usr/libexec/rpcd/mr6400") for line in listing),"Missing executable RPC backend")
-            for helper in ("mr6400-failover-apply", "mr6400-failover-run", "mr6400-failover-budget", "mr6400-failover-daemon"):
+            for helper in ("mr6400-failover-apply", "mr6400-failover-run", "mr6400-failover-budget", "mr6400-failover-daemon", "mr6400-wisp-check"):
                 require(any(line.startswith("-rwx") and line.endswith("/usr/sbin/"+helper) for line in listing),"Missing executable "+helper)
             require(any(line.startswith("-rwx") and line.endswith("/etc/init.d/mr6400-failover") for line in listing),"Missing executable failover service")
             actual=subprocess.check_output(["unsquashfs","-cat",str(squash),"etc/uci-defaults/95-mr6400-gui"])

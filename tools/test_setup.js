@@ -5,7 +5,7 @@ let db;
 function reset(){
  db={wireless:{radio0:{band:'2g',channel:'auto'}},network:{lan:{proto:'static',ipaddr:'192.168.1.1'},wan:{proto:'dhcp'},wan6:{proto:'dhcpv6'}},
  dhcp:{lan:{ra:'server',dhcpv6:'server'},dns:{'.type':'dnsmasq'}},
- firewall:{zone:{'.type':'zone',name:'wan',network:['wan','wan6'],masq:'1'}},
+ firewall:{zone:{'.type':'zone',name:'wan',network:['wan','wan6'],masq:'1'},lan:{'.type':'zone',name:'lan',network:['lan']}},
  mwan3:{globals:{}},mrsetup:{main:{}}};
 }
 const uci={
@@ -266,3 +266,54 @@ assert.deepEqual(setup.failoverCandidates('wifi2'),[]);
 setup.mode('router','');
 assert.deepEqual(setup.failoverCandidates(''),[]);
 console.log('Failover candidate ordering and isolation OK');
+
+// Wi-Fi WAN + explicitly configured local AP + LAN: preflight before any write.
+reset();
+let before=JSON.stringify(db);
+assert.throws(()=>setup.mode('wisp','',{...first,localAp:{section:'',change:true,ssid:'Local',key:'short'}}));
+assert.equal(JSON.stringify(db),before);
+assert.throws(()=>setup.mode('wisp','',{...first,localAp:{section:'',change:true,ssid:'Home',key:'localpass123'}}));
+assert.equal(JSON.stringify(db),before);
+setup.mode('wisp','',{...first,localAp:{section:'',change:true,ssid:'MR6400-Home',key:'localpass123'}});
+assert.equal(db.wireless.mr_local_ap.mode,'ap');
+assert.equal(db.wireless.mr_local_ap.network,'lan');
+assert.equal(db.wireless.mr_local_ap.ssid,'MR6400-Home');
+assert.equal(db.wireless.mr_local_ap.disabled,'0');
+assert.equal(db.wireless.mr_local_ap.key,'localpass123');
+assert.equal(db.mrsetup.main.wisp_ap,'mr_local_ap');
+assert.equal(db.wireless.mr_uplink.network,'wifi1');
+assert.equal(db.dhcp.lan.ignore,'0');
+assert.equal(db.firewall.zone.masq,'1');
+assert.deepEqual(setup.localAPs(),[{section:'mr_local_ap',ssid:'MR6400-Home',secure:true}]);
+
+reset();
+db.wireless.primary={'.type':'wifi-iface',mode:'ap',device:'radio0',network:['lan'],ssid:'Existing',encryption:'psk2',key:'existingpass',disabled:'1'};
+db.wireless.guest={'.type':'wifi-iface',mode:'ap',device:'radio0',network:'guest',ssid:'Guest',encryption:'psk2',key:'guestpass',disabled:'1'};
+const guestBefore=JSON.stringify(db.wireless.guest);
+setup.mode('wisp','',{...first,localAp:{section:'primary',change:false}});
+assert.equal(db.wireless.primary.key,'existingpass');
+assert.equal(db.wireless.primary.disabled,'0');
+assert.equal(JSON.stringify(db.wireless.guest),guestBefore);
+assert.equal(db.mrsetup.main.wisp_ap,'primary');
+before=JSON.stringify(db);
+assert.throws(()=>setup.mode('wisp','',{...first,localAp:{section:'guest',change:true,ssid:'Not allowed',key:'guestpass123'}}));
+assert.equal(JSON.stringify(db),before);
+setup.mode('wisp','',{...first,localAp:{section:'primary',change:true,ssid:'New Local',key:'newlocalpass'}});
+assert.equal(db.wireless.primary.ssid,'New Local');
+assert.equal(db.wireless.primary.encryption,'psk2');
+assert.equal(db.wireless.primary.key,'newlocalpass');
+assert.equal(db.wireless.guest.ssid,'Guest');
+setup.mode('router','');
+assert.equal(db.mrsetup.main.wisp_ap,undefined);
+console.log('Explicit secured local AP + LAN wizard OK');
+reset();
+delete db.firewall.lan;
+before=JSON.stringify(db);
+assert.throws(()=>setup.mode('wisp','',{...first,localAp:{section:'',change:true,ssid:'Local',key:'localpass123'}}));
+assert.equal(JSON.stringify(db),before);
+reset();
+db.firewall.mr_wisp_forward={'.type':'rule',src:'guest',dest:'wan'};
+before=JSON.stringify(db);
+assert.throws(()=>setup.mode('wisp','',{...first,localAp:{section:'',change:true,ssid:'Local',key:'localpass123'}}));
+assert.equal(JSON.stringify(db),before);
+console.log('WISP firewall conflict preflight OK');

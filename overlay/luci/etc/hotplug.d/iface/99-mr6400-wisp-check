@@ -1,0 +1,19 @@
+# Run one read-only diagnostic after the managed WISP DHCP link comes up.
+[ "$ACTION" = ifup ] || return 0
+[ "$(uci -q get mrsetup.main.mode)" = wisp ] || return 0
+[ "$INTERFACE" = "$(uci -q get wireless.mr_uplink.network)" ] || return 0
+case "$INTERFACE" in wifi[1-9]*) ;; *) return 0;; esac
+case "${INTERFACE#wifi}" in *[!0-9]*) return 0;; esac
+(
+    umask 077
+    lock=/tmp/mr6400-wisp-check.lock
+    mkdir "$lock" 2>/dev/null || exit 0
+    trap 'rmdir "$lock"' EXIT
+    trap 'exit 1' INT TERM HUP
+    sleep 3
+    if [ "$(uci -q get mrsetup.main.mode)" = wisp ] &&
+        [ "$INTERFACE" = "$(uci -q get wireless.mr_uplink.network)" ]; then
+        result="$(/usr/sbin/mr6400-wisp-check)" || exit 1
+        logger -t mr6400-wisp-check "$result"
+    fi
+) </dev/null >/dev/null 2>&1 &

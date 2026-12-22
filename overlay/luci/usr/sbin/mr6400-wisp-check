@@ -1,0 +1,127 @@
+#!/bin/sh
+# Read-only diagnostic of the applied WISP configuration; never returns credentials.
+export LC_ALL=C
+auth=not_configured
+dhcp=false
+route=false
+internet=false
+local_ap=false
+lan=false
+dhcp_lan=false
+firewall_config=false
+firewall_runtime=waiting
+report() {
+    printf '{"auth":"%s","dhcp":%s,"route":%s,"internet":%s,"local_ap":%s,"lan":%s,"dhcp_lan":%s,"firewall_config":%s,"firewall_runtime":"%s"}\n' \
+        "$auth" "$dhcp" "$route" "$internet" "$local_ap" "$lan" "$dhcp_lan" "$firewall_config" "$firewall_runtime"
+    exit 0
+}
+get() { uci -q get "$1" 2>/dev/null; }
+validdev() {
+    case "$1" in ''|-*|*[!A-Za-z0-9_.-]*) return 1;; esac
+    [ "${#1}" -le 15 ]
+}
+json() { printf '%s' "$1" | jsonfilter -e "$2" 2>/dev/null; }
+[ "$(get mrsetup.main.mode)" = wisp ] || report
+profile="$(get wireless.mr_uplink.network)"
+case "$profile" in wifi[1-9]*) ;; *) report;; esac
+case "${profile#wifi}" in *[!0-9]*) report;; esac
+[ "$(get wireless.mr_uplink.mode)" = sta ] && [ "$(get wireless.mr_uplink.device)" = radio0 ] &&
+    [ "$(get network.$profile.proto)" = dhcp ] || report
+auth=not_ready
+# Check firewall zone membership and forwarding without exposing rules or keys.
+. /lib/functions.sh
+lan_zones=0
+wan_zones=0
+lan_member=0
+wan_member=0
+masq=0
+conflict=0
+forward=0
+zone_check() {
+    local name nets enabled nat nat_src nat_dest
+    config_get name "$1" name
+    config_get nets "$1" network
+    config_get enabled "$1" enabled 1
+    config_get nat "$1" masq 0
+    config_get nat_src "$1" masq_src
+    config_get nat_dest "$1" masq_dest
+    case "$name" in
+      lan) lan_zones=$((lan_zones+1)); [ "$enabled" = 1 ] || conflict=1;;
+      wan) wan_zones=$((wan_zones+1)); [ "$enabled" = 1 ] || conflict=1; [ "$nat" != 1 ] || masq=1; [ -z "$nat_src$nat_dest" ] || conflict=1;;
+    esac
+    case " $nets " in *" lan "*) if [ "$name" = lan ]; then lan_member=1; else conflict=1; fi;; esac
+    case " $nets " in *" $profile "*) if [ "$name" = wan ]; then wan_member=1; else conflict=1; fi;; esac
+}
+forward_check() {
+    local src dest enabled
+    config_get src "$1" src
+    config_get dest "$1" dest
+    config_get enabled "$1" enabled 1
+    [ "$src" != lan ] || [ "$dest" != wan ] || [ "$enabled" != 1 ] || forward=1
+}
+config_load firewall
+config_foreach zone_check zone
+config_foreach forward_check forwarding
+if [ "$lan_zones:$wan_zones:$lan_member:$wan_member:$masq:$conflict:$forward" = 1:1:1:1:1:0:1 ]; then firewall_config=true; fi
+if [ "$(get dhcp.lan.interface)" = lan ] && [ "$(get dhcp.lan.ignore)" != 1 ]; then dhcp_lan=true; fi
+lan_info="$(ubus -t 2 call network.interface.lan status 2>/dev/null)"
+lan_dev="$(json "$lan_info" '@.l3_device')"
+if [ "$(json "$lan_info" '@.up')" = true ] && validdev "$lan_dev" &&
+    ip -4 addr show dev "$lan_dev" scope global 2>/dev/null | grep -q 'inet '; then lan=true; fi
+wireless="$(ubus -t 2 call network.wireless status 2>/dev/null)" || report
+ap="$(get mrsetup.main.wisp_ap)"
+case "$ap" in ''|*[!A-Za-z0-9_]*) ;; *)
+    if [ "$(get wireless.$ap.mode)" = ap ] && [ "$(get wireless.$ap.device)" = radio0 ] &&
+        [ "$(get wireless.$ap.network)" = lan ] && [ "$(get wireless.$ap.disabled)" != 1 ]; then
+        apdev="$(json "$wireless" "@.radio0.interfaces[@.section=\"$ap\"].ifname")"
+        if validdev "$apdev"; then
+            ap_info="$(ubus -t 2 call "hostapd.$apdev" get_status 2>/dev/null)"
+            [ "$(json "$ap_info" '@.status')" != ENABLED ] || local_ap=true
+        fi
+    fi;;
+esac
+sta="$(json "$wireless" '@.radio0.interfaces[@.section="mr_uplink"].ifname')"
+validdev "$sta" || report
+wpa="$(timeout 2 wpa_cli -p /var/run/wpa_supplicant -i "$sta" status 2>/dev/null)" || report
+state="$(printf '%s\n' "$wpa" | sed -n 's/^wpa_state=//p')"
+case "$state" in
+  COMPLETED) ;;
+  ASSOCIATING|ASSOCIATED|AUTHENTICATING|4WAY_HANDSHAKE|GROUP_HANDSHAKE|SCANNING) auth=pending; report;;
+  DISCONNECTED|INACTIVE|INTERFACE_DISABLED) auth=unconfirmed; report;;
+  *) report;;
+esac
+case "$(printf '%s\n' "$wpa" | sed -n 's/^key_mgmt=//p')" in *PSK*|SAE|FT-SAE) ;; *) auth=unconfirmed; report;; esac
+association="$(ubus -t 2 call iwinfo info "{\"device\":\"$sta\"}" 2>/dev/null)"
+actual="$(json "$association" '@.ssid')"
+expected="$(get wireless.mr_uplink.ssid)"
+[ -n "$expected" ] && [ -n "$actual" ] || report
+if [ "$actual" != "$expected" ]; then auth=mismatch; report; fi
+locked="$(get wireless.mr_uplink.bssid)"
+if [ -n "$locked" ]; then
+    actual_bssid="$(json "$association" '@.bssid')"
+    if [ "$(printf '%s' "$actual_bssid" | tr A-F a-f)" != "$(printf '%s' "$locked" | tr A-F a-f)" ]; then auth=mismatch; report; fi
+fi
+auth=confirmed
+info="$(ubus -t 2 call "network.interface.$profile" status 2>/dev/null)"
+dev="$(json "$info" '@.l3_device')"
+[ "$(json "$info" '@.up')" = true ] && validdev "$dev" && [ "$dev" = "$sta" ] || report
+if ip -4 addr show dev "$dev" scope global 2>/dev/null | grep -q 'inet '; then dhcp=true; fi
+if ip -4 route show default dev "$dev" 2>/dev/null | grep -q '^default via '; then route=true; fi
+if [ "$dhcp:$route" = true:true ]; then
+    mr6400-uplink-probe "$dev" >/dev/null 2>&1 && internet=true
+fi
+# Look for the normal fw4 path including the actual uplink device.
+# A matching structural path does not prove a LAN client's traffic passes.
+firewall_runtime=not_verified
+if [ "$firewall_config" = true ]; then
+    fwd="$(timeout 2 nft list chain inet fw4 forward_lan 2>/dev/null)" &&
+    accept="$(timeout 2 nft list chain inet fw4 accept_to_wan 2>/dev/null)" &&
+    srcnat="$(timeout 2 nft list chain inet fw4 srcnat 2>/dev/null)" &&
+    masqchain="$(timeout 2 nft list chain inet fw4 srcnat_wan 2>/dev/null)" &&
+    printf '%s\n' "$fwd" | grep -q 'jump accept_to_wan' &&
+    printf '%s\n' "$accept" | grep -F "\"$dev\"" | grep -q 'accept' &&
+    printf '%s\n' "$srcnat" | grep -F "\"$dev\"" | grep -q 'jump srcnat_wan' &&
+    printf '%s\n' "$masqchain" | grep -q 'masquerade' &&
+    firewall_runtime=verified
+fi
+report

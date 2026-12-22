@@ -18,18 +18,19 @@ for key in ('easy','mrsetup','mrdns'):
     views[key]=(base/'view'/(path+'.js')).read_text()
 html="""<!doctype html><meta charset="utf-8"><body style="width:340px"><script>
 const L={env:{requestpath:['admin','status','easy']},toArray:v=>v?[v]:[],url:(...args)=>'/cgi-bin/luci/'+args.join('/')};
-const reviewed=[];
-const uci={load:async()=>{},get:()=>null,sections:(c,t)=>c==='wireless' && t==='mrprofile'?[{network:'wifi1',ssid:'SavedNet'}]:[],changes:async()=>({}),save:async()=>reviewed.push('save')};
+const reviewed=[]; let savedProfiles=true, secureLocal=true, scanCalls=0, selectedOptions;
+const uci={load:async()=>{},get:()=>null,sections:(c,t)=>c==='wireless' && t==='mrprofile' && savedProfiles?[{network:'wifi1',ssid:'SavedNet'}]:[],changes:async()=>({}),save:async()=>reviewed.push('save')};
 const ui={changes:{init:async()=>{},displayChanges:()=>reviewed.push('review')}};
 let selectedProfile;
-const mrsetup={station:()=>null,mode:(mode,apn,opt)=>{selectedProfile=opt?.profile;reviewed.push(mode,apn)},dns:provider=>reviewed.push(provider)};
+const mrsetup={station:()=>null,localAPs:()=>secureLocal?[{section:'local',ssid:'Local',secure:true}]:[],mode:(mode,apn,opt)=>{selectedOptions=opt;selectedProfile=opt?.profile;reviewed.push(mode,apn)},dns:provider=>reviewed.push(provider)};
 const net={isUp:()=>true,getProtocol:()=>'qmi',getName:()=>'lte',getL3Device:()=>null,getIPAddr:()=>'10.0.0.1',getUptime:()=>120};
 const sent=[];
-const radio={isUp:()=>true,getWifiNetworks:async()=>[],getName:()=>'radio0',getScanList:async()=>[
+const radio={isUp:()=>true,getWifiNetworks:async()=>[],getName:()=>'radio0',getScanList:async()=>{scanCalls++;return [
   {ssid:'TestNet',channel:6,signal:-63,bssid:'00:11:22:33:44:55',encryption:{wpa:[2],authentication:['psk']}},
-  {ssid:'Open',signal:-79,channel:1,bssid:'00:11:22:33:44:56',encryption:{}}]};
+  {ssid:'Open',signal:-79,channel:1,bssid:'00:11:22:33:44:56',encryption:{}}]}};
 const network={getWifiDevices:async()=>[radio],flushCache:()=>{},getWANNetworks:()=>[net],getWAN6Networks:()=>[],getNetworks:()=>[net]};
 const rpc={declare:({method})=>async(...args)=>{
+  if(method==='wifiCheck')return {auth:'confirmed',dhcp:true,route:true,internet:true,local_ap:true,lan:true,dhcp_lan:true,firewall_config:true,firewall_runtime:'verified'};
   if(method.startsWith('dns'))return {ok:method==='dnsPublic'};
  if(method==='send'){sent.push(args);return {ok:true}}
   return {data:JSON.stringify(({inbox:[4],message:{sender:'+48123456789',text:'<img src=x>'},carrier:{registration:'registered',plmn_mcc:260,plmn_mnc:1,plmn_description:'Pv}'},signal:{rsrp:-88,snr:11.800000000000001}})[method])}
@@ -94,14 +95,32 @@ async function click(title) {
   }
   await openPage('mrsetup');
   const mode=panel.querySelector('[aria-label="Tryb pracy"]');
+  const scansBefore=scanCalls;
   mode.value='wisp'; mode.onchange();
+  if(scanCalls!==scansBefore)throw Error('saved profile should not auto scan');
   const profile=panel.querySelector('[aria-label="Zapisane profile Wi-Fi"]');
   if(!profile.options[1]?.text.includes('SavedNet'))throw Error('saved profile list');
   profile.value='wifi1'; profile.onchange();
   if(!panel.querySelector('input[type=password]').closest('div').hidden)throw Error('saved profile credentials');
   window.confirm=()=>true;
   await click('Przejrzyj zmiany');
-  if(selectedProfile!=='wifi1')throw Error('saved profile selection');
+  if(selectedProfile!=='wifi1' || selectedOptions.localAp.section!=='local' || selectedOptions.localAp.change)throw Error('saved profile selection');
+  await click('Sprawdź połączenie i firewall');
+  if(!panel.innerText.includes('Potwierdzone połączenie WPA') || !panel.innerText.includes('Ścieżka wykryta'))throw Error('WISP diagnostics');
+  savedProfiles=false; secureLocal=false;
+  await openPage('mrsetup');
+  const mode2=panel.querySelector('[aria-label="Tryb pracy"]');
+  const scans2=scanCalls;
+  mode2.value='wisp'; mode2.onchange();
+  for(let i=0;i<20;i++)await Promise.resolve();
+  const found2=panel.querySelector('[aria-label="Znalezione sieci"]');
+  if(scanCalls<=scans2 || !found2.options[1]?.text.includes('TestNet'))throw Error('automatic scan without profiles');
+  found2.value='0';
+  const passwords=panel.querySelectorAll('input[type=password]');
+  passwords[0].value='upstream123'; passwords[1].value='localpass123';
+  await click('Przejrzyj zmiany');
+  if(selectedOptions.bss.ssid!=='TestNet' || !selectedOptions.localAp.change || selectedOptions.localAp.key!=='localpass123')throw Error('new AP setup');
+  if(passwords[0].value || passwords[1].value)throw Error('password not cleared');
   await openPage('easy');
   await click('SMS');
   await click('SMS #4');
