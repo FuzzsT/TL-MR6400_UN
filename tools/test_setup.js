@@ -33,7 +33,7 @@ assert.equal(db.dhcp.lan.ignore,'1');
 assert.equal(db.dhcp.lan.ra,'disabled');
 assert.equal(db.network.wan.auto,'0');
 assert.equal(db.network.lte.auto,'0');
-assert.equal(db.network.lan.ipaddr,'192.168.1.220');
+assert.equal(db.network.lan.ipaddr,bridge().ip);
 setup.mode('router','');
 assert.equal(db.dhcp.lan.ra,'server');
 assert.equal(db.dhcp.lan.ignore,undefined);
@@ -52,8 +52,8 @@ db.dhcp.dns.server=['/home/10.0.0.1'];
 assert.throws(()=>setup.dns('cloudflare'));
 assert.deepEqual(db.dhcp.dns.server,['/home/10.0.0.1']);
 console.log('Setup and DNS OK');
-function bridge(){
- return {ip:'192.168.1.220',gateway:'192.168.1.1',key:'testpass123',
+function bridge(ip='192.168.1.220',gateway='192.168.1.1'){
+ return {ip,gateway,key:'testpass123',
    bss:{ssid:'Home',bssid:'02:01:02:03:04:05',channel:6,encryption:{wpa:[2],authentication:['psk']}}};
 }
 reset();
@@ -66,7 +66,7 @@ assert.throws(()=>setup.mode('wds','',{...bridge(),key:'x'}));
 assert.throws(()=>setup.mode('ap','',{...bridge(),ip:'192.168.2.220'}));
 assert.throws(()=>setup.mode('ap','',{...bridge(),ip:'192.168.1.1'}));
 setup.mode('wds','',bridge());
-assert.equal(db.network.lan.ipaddr,'192.168.1.220');
+assert.equal(db.network.lan.ipaddr,bridge().ip);
 assert.deepEqual(db.network.lan.dns,['192.168.1.1']);
 assert.equal(db.wireless.mr_uplink.wds,'1');
 assert.equal(db.wireless.mr_uplink.network,'lan');
@@ -87,7 +87,7 @@ console.log('SIM, WDS, WISP and restore OK');
 reset();
 db.network.lan.ipaddr=['192.168.1.1/24'];
 setup.mode('ap','',bridge());
-assert.deepEqual(db.network.lan.ipaddr,['192.168.1.220/24']);
+assert.deepEqual(db.network.lan.ipaddr,[bridge().ip+'/24']);
 assert.equal(db.network.lan.netmask,undefined);
 setup.mode('router','');
 assert.deepEqual(db.network.lan.ipaddr,['192.168.1.1/24']);
@@ -146,7 +146,7 @@ console.log('Native LuCI client OK');
 reset();
 db.network.lan.ipaddr=['192.168.1.1/24'];
 setup.mode('ap','',{...bridge(),rescue:true});
-assert.deepEqual(db.network.lan.ipaddr,['192.168.1.220/24','169.254.64.1/16']);
+assert.deepEqual(db.network.lan.ipaddr,[bridge().ip+'/24','169.254.64.1/16']);
 setup.mode('ap','',{...bridge(),rescue:true});
 setup.mode('router','');
 assert.deepEqual(db.network.lan.ipaddr,['192.168.1.1/24']);
@@ -202,11 +202,11 @@ console.log('Repeated AP setup repairs drift and preserves router settings OK');
 reset();
 setup.mode('ap','',{...bridge(),rescue:true});
 setup.mode('ap','',{...bridge(),rescue:true});
-assert.deepEqual(db.network.lan.ipaddr,['192.168.1.220/24','169.254.64.1/16']);
+assert.deepEqual(db.network.lan.ipaddr,[bridge().ip+'/24','169.254.64.1/16']);
 assert.equal(db.network.lan.gateway,'192.168.1.1');
 assert.equal(db.dhcp.lan.ignore,'1');
 setup.mode('ap','',{...bridge(),rescue:false});
-assert.deepEqual(db.network.lan.ipaddr,['192.168.1.220/24']);
+assert.deepEqual(db.network.lan.ipaddr,[bridge().ip+'/24']);
 console.log('Repeated AP management and rescue toggle OK');
 
 
@@ -224,8 +224,20 @@ assert.equal(db.wireless.localList.wmm,'1');
 for (const name of ['guest','mixed','disabled']) assert.equal(db.wireless[name].wmm,'0');
 assert.equal(db.wireless.defaultWmm.wmm,undefined);
 assert.equal(db.wireless.local.encryption,'psk2');
-assert.equal(db.network.lan.ipaddr,'192.168.1.220');
+assert.equal(db.network.lan.ipaddr,bridge().ip);
 db.wireless.local.wmm='0';
 setup.mode('ap','',bridge());
 assert.equal(db.wireless.local.wmm,'1');
 console.log('AP WMM regression OK');
+
+// Management addresses are supplied by the selected network, not fixed to a subnet.
+for (const options of [bridge('192.168.50.42','192.168.50.1'),bridge('10.20.30.77','10.20.30.1')]) {
+ reset();
+ setup.mode('ap','',options);
+ assert.equal(db.network.lan.ipaddr,options.ip);
+ assert.equal(db.network.lan.gateway,options.gateway);
+ assert.deepEqual(db.network.lan.dns,[options.gateway]);
+ setup.mode('router','');
+ assert.equal(db.network.lan.ipaddr,'192.168.1.1');
+}
+console.log('Custom AP management subnets OK');
