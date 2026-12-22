@@ -7,6 +7,8 @@ umask 077
 dir="$(mktemp -d /tmp/mr6400-stage.XXXXXX)" || exit 1
 trap 'rm -rf "$dir"' EXIT
 trap 'exit 1' INT TERM
+mkdir "$dir/config" "$dir/delta" || exit 1
+cp /etc/config/wireless /etc/config/network "$dir/config/" || exit 1
 active="$(uci -q get wireless.mr_uplink.network)" || exit 1
 case "$active" in wifi[1-9]*) ;; *) exit 1 ;; esac
 case "${active#wifi}" in *[!0-9]*) exit 1 ;; esac
@@ -14,15 +16,15 @@ profile="wireless.mr_saved_$target"
 for field in ssid key encryption; do
     value="$(uci -q get "$profile.$field")" || exit 1
     [ -n "$value" ] || exit 1
-    uci -P "$dir" set "wireless.mr_uplink.$field=$value" || exit 1
+    uci -c "$dir/config" -P "$dir/delta" set "wireless.mr_uplink.$field=$value" || exit 1
 done
-uci -P "$dir" -q delete wireless.mr_uplink.bssid
-uci -P "$dir" -q delete wireless.mr_uplink.ieee80211w
+uci -c "$dir/config" -P "$dir/delta" -q delete wireless.mr_uplink.bssid
+uci -c "$dir/config" -P "$dir/delta" -q delete wireless.mr_uplink.ieee80211w
 if value="$(uci -q get "$profile.ieee80211w")"; then
-    uci -P "$dir" set "wireless.mr_uplink.ieee80211w=$value" || exit 1
+    uci -c "$dir/config" -P "$dir/delta" set "wireless.mr_uplink.ieee80211w=$value" || exit 1
 fi
-uci -P "$dir" set "wireless.mr_uplink.network=$target" || exit 1
-uci -P "$dir" set "network.$active.auto=0" || exit 1
-uci -P "$dir" set "network.$target.auto=1" || exit 1
-[ "$(uci -P "$dir" -q get wireless.mr_uplink.network)" = "$target" ] || exit 1
+uci -c "$dir/config" -P "$dir/delta" set "wireless.mr_uplink.network=$target" || exit 1
+uci -c "$dir/config" -P "$dir/delta" set "network.$active.auto=0" || exit 1
+uci -c "$dir/config" -P "$dir/delta" set "network.$target.auto=1" || exit 1
+[ "$(uci -c "$dir/config" -P "$dir/delta" -q get wireless.mr_uplink.network)" = "$target" ] || exit 1
 echo staged-preview
