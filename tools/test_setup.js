@@ -188,3 +188,20 @@ db.wireless.default_radio0={'.type':'wifi-iface',mode:'ap',device:'radio0',netwo
 setup.mode('sim','internet');
 assert.equal(db.wireless.default_radio0.disabled,'1');
 console.log('Secure local AP activation OK');
+
+ // Multiple saved uplinks must retain distinct identities.
+ reset();
+ const first={...bridge(),ip:'192.168.2.1'};
+ setup.mode('wisp','',first);
+ assert.equal(db.wireless.mr_uplink.network,'wifi1');
+ const second={...first,bss:{...first.bss,ssid:'Phone'},key:'phonepass123'};
+ setup.mode('wisp','',second);
+ assert.equal(db.wireless.mr_uplink.network,'wifi2');
+ assert.equal(db.network.wifi1.auto,'0');
+ assert.equal(db.network.wifi2.proto,'dhcp');
+ assert.ok(db.firewall.zone.network.includes('wifi2'));
+ setup.mode('wisp','',first);
+ assert.equal(db.wireless.mr_uplink.network,'wifi1');
+ assert.equal(db.network.wifi2.auto,'0');
+ assert.equal(db.network.wifi3,undefined);
+ console.log('Multiple Wi-Fi profiles OK');
