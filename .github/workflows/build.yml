@@ -62,6 +62,8 @@ jobs:
           python3 tools/test_failover_monitor.py
           sh -n overlay/luci/usr/sbin/mr6400-failover-observe
           python3 tools/test_failover_observe.py
+          sh -n overlay/luci/usr/sbin/mr6400-failover-candidates
+          python3 tools/test_failover_candidates.py
           python3 tools/test_reconnect.py
           python3 tools/test_rpc.py
           python3 tools/test_modem.py
