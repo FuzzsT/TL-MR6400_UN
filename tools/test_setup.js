@@ -215,3 +215,12 @@ assert.equal(db.network.wifi1,undefined);
 assert.deepEqual(db.firewall.guest.network,['wifi1']);
 assert.ok(db.firewall.zone.network.includes('wifi2'));
 console.log('Reserved firewall names OK');
+
+// Reject reuse when a saved uplink has been assigned to another firewall zone.
+reset();
+setup.mode('wisp','',first);
+db.firewall.guest={'.type':'zone',name:'guest',network:['wifi1']};
+const beforeConflict=JSON.stringify(db);
+assert.throws(()=>setup.mode('wisp','',first));
+assert.equal(JSON.stringify(db),beforeConflict);
+console.log('Saved profile firewall conflict rejected without changes');
