@@ -632,11 +632,12 @@ return baseclass.extend({
               if (s[key]!=null) info.append(row(key.toUpperCase(),Number(s[key].toFixed(1))+(['rsrp','rssi'].includes(key)?' dBm':' dB')));
           } catch(e) { info.append(node('p',e.message)); }
         } else {
-          const nets = [...new Set([...(await network.getWANNetworks()),...(await network.getWAN6Networks())])];
-          if (current !== revision) return;
           await loadConfigs(['mrsetup','network','wireless','dhcp','firewall']);
           if (current!==revision) return;
           const mode=uci.get('mrsetup','main','mode');
+          const bridge=['ap','wds'].includes(mode);
+          const nets=bridge?[]:[...new Set([...(await network.getWANNetworks()),...(await network.getWAN6Networks())])];
+          if (current!==revision) return;
           const test=node('p','Test z routera sprawdza adres IP i rozwiązywanie nazw.');
           const checks=card('Połączenie urządzeń',row('Tryb z kreatora',({wds:'Most WDS',wisp:'Router Wi-Fi (WISP)',ap:'AP kablowy',sim:'LTE',router:'Router WAN',backup:'WAN + awaryjna SIM',balance:'WAN + SIM'})[mode] || 'Nie wybrano'),
             row('Adres LAN',lanHost()),
@@ -663,7 +664,7 @@ return baseclass.extend({
               checks.append(node('p','Sprawdź przekazywanie LAN → WAN, NAT i przypisanie mrwifi do WAN.'),link('Zapora ↗','network/firewall'));
           }
           if (current!==revision) return;
-          page.replaceChildren(grid(card('Internet',row('Trasa WAN',nets.some(n=>n.isUp())?'Aktywna':'Brak aktywnej trasy'),
+          page.replaceChildren(grid(card('Internet',(bridge?row('Uplink',mode==='ap'?'LAN • most':'Wi-Fi • WDS'):row('Trasa WAN',nets.some(n=>n.isUp())?'Aktywna':'Brak aktywnej trasy')),
             test,button('Sprawdź internet',async()=>{
               test.textContent='Sprawdzanie…';
               try {
