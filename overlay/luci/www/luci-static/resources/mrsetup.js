@@ -112,7 +112,8 @@ function configureLink(mode,opt,zone) {
     if (existing) uplink=existing.network;
     else {
       let n=1;
-      while (uci.get('network','wifi'+n) || uci.get('wireless','mr_saved_wifi'+n)) n++;
+      while (uci.get('network','wifi'+n) || uci.get('wireless','mr_saved_wifi'+n) ||
+        uci.sections('firewall','zone').some(z=>list(z.network).includes('wifi'+n))) n++;
       uplink='wifi'+n;
       uci.add('network','interface',uplink);
       uci.add('wireless','mrprofile','mr_saved_'+uplink);
