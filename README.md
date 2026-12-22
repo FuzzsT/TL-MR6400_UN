@@ -12,3 +12,7 @@ The upstream V7 profile is [introduced here](https://github.com/openwrt/openwrt/
 - SHA-256, profile, TP-Link header/size, package manifests, source provenance and overlay checks gate output.
 
 See [Actions](https://github.com/FuzzsT/TL-MR6400_UN/actions) and [docs/INSTALL-PL.md](docs/INSTALL-PL.md). Never use a V4/V5 image or force an upgrade. Do not mix snapshot packages from different builds.
+
+## AP LAN troubleshooting
+
+For slow LAN detection, gateway access or reduced throughput in AP mode, follow [AP LAN performance diagnostics (PL)](docs/AP-LAN-PERFORMANCE-PL.md). Run `boot-health --lan-test` for on-demand gateway and DNS diagnostics. CI success does not establish physical Ethernet performance.
