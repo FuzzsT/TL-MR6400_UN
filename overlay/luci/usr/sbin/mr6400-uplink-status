@@ -1,0 +1,12 @@
+#!/bin/sh
+[ "$(uci -q get mrsetup.main.mode)" = wisp ] || exit 1
+profile="$(uci -q get wireless.mr_uplink.network)" || exit 1
+case "$profile" in wifi[1-9]*) ;; *) exit 1 ;; esac
+case "${profile#wifi}" in *[!0-9]*) exit 1 ;; esac
+[ "$(uci -q get "network.$profile.proto")" = dhcp ] || exit 1
+status="$(ubus call "network.interface.$profile" status)" || exit 1
+[ "$(printf '%s' "$status" | jsonfilter -e '@.up')" = true ] || exit 1
+device="$(printf '%s' "$status" | jsonfilter -e '@.l3_device')" || exit 1
+case "$device" in ''|-*|*[!a-zA-Z0-9_.-]*) exit 1 ;; esac
+[ "${#device}" -le 15 ] || exit 1
+printf '%s %s\n' "$profile" "$device"
