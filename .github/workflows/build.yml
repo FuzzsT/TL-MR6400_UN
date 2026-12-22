@@ -58,6 +58,8 @@ jobs:
           python3 tools/test_uplink_probe.py
           sh -n overlay/luci/usr/sbin/mr6400-uplink-status
           python3 tools/test_uplink_status.py
+          sh -n overlay/luci/usr/sbin/mr6400-failover-monitor
+          python3 tools/test_failover_monitor.py
           python3 tools/test_reconnect.py
           python3 tools/test_rpc.py
           python3 tools/test_modem.py
