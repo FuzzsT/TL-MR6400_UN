@@ -1,0 +1,13 @@
+#!/bin/sh
+# One sample only. No configuration writes or automatic switching.
+[ "$#" -eq 1 ] || exit 2
+case "$1" in 0|1|2) ;; *) exit 2 ;; esac
+enabled="$(uci -q get mrsetup.main.failover)"
+mode="$(uci -q get mrsetup.main.mode)"
+[ "$enabled" = 1 ] && [ "$mode" = wisp ] || { echo idle; exit 0; }
+healthy=0
+if status="$(mr6400-uplink-status)"; then
+    device="${status#* }"
+    if mr6400-uplink-probe "$device"; then healthy=1; fi
+fi
+exec mr6400-failover-decision "$enabled" "$mode" "$1" "$healthy"
