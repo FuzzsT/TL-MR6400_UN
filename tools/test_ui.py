@@ -19,9 +19,10 @@ for key in ('easy','mrsetup','mrdns'):
 html="""<!doctype html><meta charset="utf-8"><body style="width:340px"><script>
 const L={env:{requestpath:['admin','status','easy']},toArray:v=>v?[v]:[],url:(...args)=>'/cgi-bin/luci/'+args.join('/')};
 const reviewed=[];
-const uci={load:async()=>{},get:()=>null,sections:()=>[],changes:async()=>({}),save:async()=>reviewed.push('save')};
+const uci={load:async()=>{},get:()=>null,sections:(c,t)=>c==='wireless' && t==='mrprofile'?[{network:'wifi1',ssid:'SavedNet'}]:[],changes:async()=>({}),save:async()=>reviewed.push('save')};
 const ui={changes:{init:async()=>{},displayChanges:()=>reviewed.push('review')}};
-const mrsetup={station:()=>null,mode:(mode,apn)=>reviewed.push(mode,apn),dns:provider=>reviewed.push(provider)};
+let selectedProfile;
+const mrsetup={station:()=>null,mode:(mode,apn,opt)=>{selectedProfile=opt?.profile;reviewed.push(mode,apn)},dns:provider=>reviewed.push(provider)};
 const net={isUp:()=>true,getProtocol:()=>'qmi',getName:()=>'lte',getL3Device:()=>null,getIPAddr:()=>'10.0.0.1',getUptime:()=>120};
 const sent=[];
 const radio={isUp:()=>true,getWifiNetworks:async()=>[],getName:()=>'radio0',getScanList:async()=>[
@@ -60,7 +61,7 @@ async function click(title) {
       const mode=panel.querySelector('select');
       mode.value='wds'; mode.onchange();
       for(let i=0;i<12;i++)await Promise.resolve();
-      const found=panel.querySelectorAll('select')[1];
+      const found=panel.querySelector('[aria-label="Znalezione sieci"]');
       if(!found.options[1]?.text.includes('TestNet') || !found.options[2]?.disabled)throw Error('scan');
       if(!panel.innerText.includes('WDS'))throw Error('bridge');
       const select=panel.querySelector('select');
@@ -91,6 +92,18 @@ async function click(title) {
     if(tab==='SIM' && (!panel.innerText.includes('260-01') || !panel.innerText.includes('11.8 dB')))throw Error('LTE');
     if(!panel.innerText.includes(value))throw Error(tab);
   }
+  await openPage('mrsetup');
+  const mode=panel.querySelector('[aria-label="Tryb pracy"]');
+  mode.value='wisp'; mode.onchange();
+  const profile=panel.querySelector('[aria-label="Zapisane profile Wi-Fi"]');
+  if(!profile.options[1]?.text.includes('SavedNet'))throw Error('saved profile list');
+  profile.value='wifi1'; profile.onchange();
+  if(!panel.querySelector('input[type=password]').closest('div').hidden)throw Error('saved profile credentials');
+  window.confirm=()=>true;
+  await click('Przejrzyj zmiany');
+  if(selectedProfile!=='wifi1')throw Error('saved profile selection');
+  await openPage('easy');
+  await click('SMS');
   await click('SMS #4');
   if(panel.querySelector('img'))throw Error('unsafe HTML');
   await click('Odpowiedz');
