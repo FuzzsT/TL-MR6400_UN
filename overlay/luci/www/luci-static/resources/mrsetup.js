@@ -52,6 +52,18 @@ function checkLink(mode,opt,lan,zone) {
     throw Error('Sprawdź radio0 i istniejące połączenia klienta Wi-Fi.');
   if (mode==='wisp' && (!zone || (prev!=='wisp' && uci.get('network','mrwifi'))))
     throw Error('Sprawdź NAT strefy WAN i interfejs mrwifi.');
+  if (mode==='wisp') {
+    const ssid=opt.reuse ? station()?.ssid : bss?.ssid;
+    const matches=uci.sections('wireless','mrprofile').filter(p=>p.ssid===ssid);
+    if (matches.length>1) throw Error('Niejednoznaczny zapisany profil Wi-Fi.');
+    if (matches.length) {
+      const p=matches[0];
+      if (!/^wifi[1-9][0-9]*$/.test(p.network) || p['.name']!=='mr_saved_'+p.network ||
+          uci.get('network',p.network,'proto')!=='dhcp' ||
+          uci.sections('firewall','zone').some(z=>z.name!=='wan' && list(z.network).includes(p.network)))
+        throw Error('Konflikt zapisanego profilu Wi-Fi z konfiguracją sieci lub firewalla.');
+    }
+  }
   if (opt.reuse) {
     const saved=station();
     if (mode!=='wisp' || saved?.mode!=='sta' || saved.device!=='radio0' ||
