@@ -1,0 +1,42 @@
+#!/bin/sh
+. /lib/functions.sh
+[ "$(uci -q get mrsetup.main.mode)" = wisp ] || exit 0
+active="$(uci -q get wireless.mr_uplink.network)"
+# Collect only interfaces belonging exclusively to the WAN zone.
+wan_count=0
+wan_networks=''
+other_networks=''
+zone() {
+    local name networks
+    config_get name "$1" name
+    config_get networks "$1" network
+    if [ "$name" = wan ]; then
+        wan_count=$((wan_count+1))
+        wan_networks="$networks"
+    else
+        other_networks="$other_networks $networks"
+    fi
+}
+config_load firewall
+config_foreach zone zone
+[ "$wan_count" = 1 ] || exit 0
+candidate() {
+    local id priority ssid encryption key
+    config_get id "$1" network
+    case "$id" in wifi[1-9]*) ;; *) return ;; esac
+    case "${id#wifi}" in *[!0-9]*) return ;; esac
+    [ "$1" = "mr_saved_$id" ] && [ "$id" != "$active" ] || return
+    case " $wan_networks " in *" $id "*) ;; *) return ;; esac
+    case " $other_networks " in *" $id "*) return ;; esac
+    [ "$(uci -q get "network.$id.proto")" = dhcp ] || return
+    config_get ssid "$1" ssid
+    config_get key "$1" key
+    config_get encryption "$1" encryption
+    [ -n "$ssid" ] && [ -n "$key" ] || return
+    case "$encryption" in psk2|psk2+ccmp|sae|sae-mixed) ;; *) return ;; esac
+    config_get priority "$1" priority 100
+    case "$priority" in [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) priority=100 ;; esac
+    printf '%s %s %s\n' "$priority" "${id#wifi}" "$id"
+}
+config_load wireless
+config_foreach candidate mrprofile | sort -k1,1n -k2,2n | awk '{print $3}'
