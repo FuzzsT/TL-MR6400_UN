@@ -118,8 +118,8 @@ function configureLink(mode,opt,zone) {
     write('wireless','radio0',{channel:read('channel') || 'auto'});
   }
   if (uci.get('network','wan6')) {
-    if (noWan(mode) && !noWan(prev)) {
-      write('mrsetup','main',{saved_wan6:uci.get('network','wan6','auto') ?? 'absent'});
+    if (noWan(mode)) {
+      if (!noWan(prev)) write('mrsetup','main',{saved_wan6:uci.get('network','wan6','auto') ?? 'absent'});
       write('network','wan6',{auto:'0'});
     } else if (!noWan(mode) && noWan(prev))
       write('network','wan6',{auto:read('saved_wan6')==='absent'?null:read('saved_wan6')});
@@ -221,8 +221,8 @@ return baseclass.extend({
     }
     write('network','wan',{auto:noWan(mode)?'0':'1'});
     const keys=['ignore','ra','dhcpv6','ndp'];
-    if (ap && !isBridge(read('mode'))) {
-      for (const k of keys) write('mrsetup','main',{['saved_'+k]:uci.get('dhcp','lan',k) ?? 'absent'});
+    if (ap) {
+      if (!isBridge(read('mode'))) for (const k of keys) write('mrsetup','main',{['saved_'+k]:uci.get('dhcp','lan',k) ?? 'absent'});
       write('dhcp','lan',{ignore:'1',ra:'disabled',dhcpv6:'disabled',ndp:'disabled'});
     } else if (!ap && isBridge(read('mode'))) {
       for (const k of keys) {
