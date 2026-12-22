@@ -55,3 +55,14 @@ if command -v swconfig >/dev/null 2>&1; then
 else
     printf 'swconfig unavailable; inspect per-port Linux interfaces above\n'
 fi
+
+if [ "${1:-}" = "--lan-test" ]; then
+    printf '\n=== IPv4 gateway latency ===\n'
+    gateway="$(ip -4 route show default | awk '$1 == "default" && $2 == "via" {print $3; exit}')"
+    if [ -n "$gateway" ]; then
+        printf 'gateway=%s\n' "$gateway"
+        ping -c 10 -W 2 -w 15 "$gateway" || printf 'Gateway probe incomplete or unsuccessful\n'
+    else
+        printf 'No IPv4 default gateway found\n'
+    fi
+fi
