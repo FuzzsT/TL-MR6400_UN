@@ -253,3 +253,16 @@ console.log('Saved profile selection without password OK');
  assert.throws(()=>setup.priority('wifi99',10));
  assert.equal(JSON.stringify(db),beforePriority);
  console.log('Persistent Wi-Fi priority OK');
+
+reset();
+setup.mode('wisp','',first);
+setup.mode('wisp','',second);
+setup.priority('wifi1',10);
+setup.priority('wifi2',20);
+assert.deepEqual(setup.failoverCandidates('wifi2'),['wifi1']);
+assert.deepEqual(setup.failoverCandidates(''),['wifi1','wifi2']);
+db.firewall.guest={'.type':'zone',name:'guest',network:['wifi1']};
+assert.deepEqual(setup.failoverCandidates('wifi2'),[]);
+setup.mode('router','');
+assert.deepEqual(setup.failoverCandidates(''),[]);
+console.log('Failover candidate ordering and isolation OK');
