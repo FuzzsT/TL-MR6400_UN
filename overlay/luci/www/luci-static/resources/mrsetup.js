@@ -194,6 +194,12 @@ return baseclass.extend({
       throw Error('Interfejs mrwifi jest już używany poza strefą WAN.');
     checkLink(mode,opt,lan,zone);
     configureLink(mode,opt,zone);
+    // Restore WMM for enabled LAN-only APs; leave guest networks and radio settings intact.
+    if (mode==='ap') {
+      for (const s of uci.sections('wireless','wifi-iface'))
+        if (s.mode==='ap' && s.disabled!=='1' && list(s.network).length===1 && list(s.network)[0]==='lan' && s.wmm==='0')
+          write('wireless',s['.name'],{wmm:'1'});
+    }
     if (useSim) {
       if (!qmis.length) {
         uci.add('network','interface',sim);
