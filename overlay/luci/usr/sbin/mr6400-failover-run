@@ -1,11 +1,21 @@
 #!/bin/sh
-# One manually initiated observation window and at most one write transaction.
-[ "$#" -eq 1 ] && [ "$1" = --once ] || exit 2
+# One observation window; at most one write transaction.
+[ "$#" -eq 1 ] || exit 2
+case "$1" in --once) action=--apply ;; --auto) action=--auto ;; *) exit 2 ;; esac
+auto_enabled() {
+    [ "$action" != --auto ] || {
+        [ "$(uci -q get mrsetup.main.autofailover)" = 1 ] &&
+        [ "$(uci -q get mrsetup.main.failover)" = 1 ] &&
+        [ "$(uci -q get mrsetup.main.mode)" = wisp ]
+    }
+}
+auto_enabled || { echo idle; exit 0; }
 trap 'exit 1' INT TERM HUP
 active="$(uci -q get wireless.mr_uplink.network)" || exit 1
 case "$active" in wifi[1-9]*) ;; *) exit 1 ;; esac
 case "${active#wifi}" in *[!0-9]*) exit 1 ;; esac
 for failures in 0 1 2; do
+    auto_enabled || { echo idle; exit 0; }
     [ "$(uci -q get wireless.mr_uplink.network)" = "$active" ] || exit 1
     decision="$(mr6400-failover-monitor "$failures")" || exit 1
     [ "$(uci -q get wireless.mr_uplink.network)" = "$active" ] || exit 1
@@ -14,9 +24,14 @@ for failures in 0 1 2; do
         '0:wait 1'|'1:wait 2') sleep 15 ;;
         '2:switch')
             candidates="$(mr6400-failover-candidates)" || exit 1
-            target="$(printf '%s\n' "$candidates" | sed -n '1p')"
+            if [ "$action" = --auto ]; then
+                target="$(printf '%s\n' "$candidates" | mr6400-failover-budget choose "$active")" || exit 1
+            else
+                target="$(printf '%s\n' "$candidates" | sed -n '1p')"
+            fi
             [ -n "$target" ] || { echo no-candidate; exit 1; }
-            exec mr6400-failover-apply --apply "$target" "$active"
+            auto_enabled || { echo idle; exit 0; }
+            exec mr6400-failover-apply "$action" "$target" "$active"
             ;;
         *) exit 1 ;;
     esac

@@ -1,7 +1,8 @@
-# FastBoot Auto WiFi Failover — kontrolowana próba WISP
+# FastBoot Auto WiFi Failover — nadzorowana automatyka WISP
 
 **Status: eksperymentalny.** Mechanizm wykonuje rzeczywistą próbę zmiany
-profilu, lecz nie jest usługą uruchamianą przy starcie. Testy na fizycznym
+profilu i zawiera opcjonalną usługę procd (domyślnie bez automatycznych
+zmian). Testy na fizycznym
 TL-MR6400 V7 pozostają wymagane. Nie używać jako jedynego zdalnego dostępu
 do routera; test przeprowadzać przez przewodowy LAN, mając kopię konfiguracji.
 
@@ -58,11 +59,68 @@ ale nie oferuje globalnego blokowania wszystkich administratorów.
    uci commit mrsetup
    ```
 
+## Eksperymentalna usługa automatyczna — dopiero po teście jednorazowym
+
+Dwa niezależne przełączniki UCI muszą mieć wartość 1 i tryb musi być WISP.
+Włączenie usługi przy starcie jest osobną, jawną decyzją administratora.
+Po udanej próbie ręcznej, mając przewodowy dostęp LAN oraz kopię ustawień:
+
+```sh
+uci set mrsetup.main.failover=1
+uci set mrsetup.main.autofailover=1
+uci commit mrsetup
+/etc/init.d/mr6400-failover start
+```
+
+Dopiero po sprawdzeniu działania usługi na urządzeniu można wybrać autostart:
+
+```sh
+/etc/init.d/mr6400-failover enable
+```
+
+Sprawdzenie stanu budżetu i logów (bez hasła i bez zapisywania do flash):
+
+```sh
+mr6400-failover-budget state
+logread -e mr6400-failover
+```
+
+- `ready`: można rozpocząć okno obserwacji.
+- `cooldown`: od ostatniej automatycznej transakcji minęło mniej niż 900 s.
+- `exhausted`: trzy automatyczne próby wykorzystane w bieżącym rozruchu.
+- Uszkodzony stan budżetu i niepewny wynik rollback zatrzymują pracownika.
+- W tej samej sesji rozruchowej ponowny start usługi nie zeruje budżetu.
+  Nie usuwać ręcznie pliku budżetu podczas pracy.
+- Priorytet wybiera najlepszy niepróbowany kierunek profil aktywny → zapasowy.
+  Na ten sam kierunek nie przełącza ponownie w ramach jednego rozruchu.
+- Brak kwalifikującego się kandydata nie zapisuje konfiguracji; odczekuje 60 s.
+- W trybie zdrowym pomiary wykonywane są w oknach co około 15 s.
+- Nie ma respawn ani automatycznego powrotu do sieci preferowanej.
+  Po zmianie trybu lub wyłączeniu flag pracownik kończy działanie.
+  Po ponownym włączeniu uruchomić usługę ręcznie.
+
+Wyłączenie i zatrzymanie (również przed edycją konfiguracji):
+
+```sh
+uci set mrsetup.main.autofailover=0
+uci set mrsetup.main.failover=0
+uci commit mrsetup
+/etc/init.d/mr6400-failover stop
+/etc/init.d/mr6400-failover disable
+```
+
+Jeżeli transakcja trwa, zatrzymanie przekazuje sygnał do skryptu próbnego;
+ten żąda rollback, gdy transakcja jest uzbrojona. Natywny timer rpcd
+pozostaje zabezpieczeniem awaryjnym. Nie odłączać zasilania w trakcie.
+Ustawienie flag lub włączenie autostartu nie zastępuje testu fizycznego.
+
 ## Ograniczenia
 Rpcd apply zapisuje konfigurację do flash; rollback również może dokonać
-zapisu. Dlatego nie ma pętli automatycznych prób ani autostartu, jest
-maksymalnie jedna transakcja na wywołanie oraz minimum 60 s między
-podejściami (stan w RAM). Po niekontrolowanym przerwaniu skryptu jego
+zapisu. Automatyczna usługa ma stały limit 3 podejść na rozruch oraz
+minimum 900 s między podejściami. Budżet to rezerwacje prób, nie licznik
+fizycznych zapisów NAND/NOR; resetuje się po restarcie urządzenia.
+Ręczny tryb --once nadal wykonuje maksymalnie jedną transakcję na
+wywołanie i ma ogólny odstęp co najmniej 60 s między podejściami. Po niekontrolowanym przerwaniu skryptu jego
 blokada może wymagać restartu routera. Nie usuwać jej w trakcie
 aktywnego rollbacku. Jeden moduł radiowy STA/AP oznacza możliwość
 krótkiej przerwy Wi-Fi. ICMP nie dowodzi pełnej dostępności DNS/HTTPS,
@@ -74,12 +132,15 @@ innego administratora.
 1. Rozruch bez dostępnego Wi-Fi: panel LAN pozostaje dostępny.
 2. Hotspot z poprawnym DHCP, lecz bez internetu: nie oznaczać jako sprawny.
 3. Utrata preferowanej sieci: przejście do kolejnej, bez restartu.
-4. Brak wszystkich sieci: jedna próba, rollback bez pętli restartów.
+4. Brak wszystkich sieci: rollback, odstęp 900 s, maks. trzy automatyczne próby.
 5. Utrata procesu podczas próby: obserwować niezależny timer rpcd.
 6. Sprawdzić internet z klienta LAN i lokalnego AP, nie tylko z routera.
 7. Wyłączenie failover oraz tryby AP/WDS: brak automatycznych zmian.
+8. Zatrzymanie usługi i ponowne uruchomienie: budżet pozostaje w RAM,
+   a zatrzymanie w trakcie próby inicjuje rollback.
 
 Testy hosta symulują UCI, rpcd i stan interfejsów; kontrakt ucode
 jest testowany przez mock modułów, nie przez natywny interpreter.
-Automatyczny powrót do preferowanej sieci, ciągły daemon i opcjonalne
-LTE pozostają poza tym etapem.
+Automatyczny powrót do preferowanej sieci, przełącznik w LuCI i opcjonalne
+LTE pozostają poza tym etapem. Nie zweryfikowano natywnego rpcd/procd
+na routerze.

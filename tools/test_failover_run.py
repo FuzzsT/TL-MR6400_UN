@@ -11,7 +11,12 @@ class Runner(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d)
             cmds={
-                "uci": 'if [ -f "$ROOT/changed" ]; then echo wifi3; else echo wifi1; fi',
+                "uci": '''case "$*" in
+ *autofailover) [ "$SCENARIO" != autooff ] && echo 1 || echo 0;;
+ *failover) echo 1;;
+ *mrsetup.main.mode) echo wisp;;
+ *) if [ -f "$ROOT/changed" ]; then echo wifi3; else echo wifi1; fi;;
+esac''',
                 "mr6400-failover-monitor": '''echo "monitor $1" >> "$LOG"
 case "$SCENARIO" in idle) echo idle; exit 0;; healthy) echo "wait 0"; exit 0;; esac
 case "$1" in
@@ -21,6 +26,11 @@ case "$1" in
 esac''',
                 "mr6400-failover-candidates": '''[ "$SCENARIO" != nocandidate ] || exit 0
 printf 'wifi2\nwifi3\n' ''',
+                "mr6400-failover-budget": '''echo "budget $*" >> "$LOG"
+case "$1" in
+ choose) cat >/dev/null; [ "$SCENARIO" = autonoeligible ] || echo wifi3;;
+ *) exit 1;;
+esac''',
                 "mr6400-failover-apply": 'echo "apply $*" >> "$LOG"; [ "$SCENARIO" != trialfail ]',
                 "sleep": 'echo "sleep $1" >> "$LOG"',
             }
@@ -48,6 +58,14 @@ printf 'wifi2\nwifi3\n' ''',
         r,log=self.run_scenario("trialfail")
         self.assertNotEqual(r.returncode,0)
         self.assertEqual(sum(x.startswith("apply") for x in log),1)
+
+    def test_automatic_selects_untried_profile(self):
+        r,log=self.run_scenario(arg="--auto")
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(log[-2:],["budget choose wifi1","apply --auto wifi3 wifi1"])
+        for scenario in ("autooff","autonoeligible"):
+            r,log=self.run_scenario(scenario,arg="--auto")
+            self.assertFalse(any(x.startswith("apply") for x in log))
 
     def test_explicit_opt_in(self):
         r,log=self.run_scenario(arg="--dry")

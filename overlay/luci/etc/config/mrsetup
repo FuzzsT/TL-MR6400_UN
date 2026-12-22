@@ -1,2 +1,4 @@
 config settings 'main'
 	option mode 'unset'
+	option failover '0'
+	option autofailover '0'

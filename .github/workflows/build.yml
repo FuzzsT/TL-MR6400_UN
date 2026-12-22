@@ -75,6 +75,11 @@ jobs:
           python3 tools/test_failover_apply.py
           python3 tools/test_failover_run.py
           node tools/test_failover_rpc.js
+          sh -n overlay/luci/usr/sbin/mr6400-failover-budget
+          sh -n overlay/luci/usr/sbin/mr6400-failover-daemon
+          sh -n overlay/luci/etc/init.d/mr6400-failover
+          python3 tools/test_failover_budget.py
+          python3 tools/test_failover_daemon.py
           python3 tools/test_reconnect.py
           python3 tools/test_rpc.py
           python3 tools/test_modem.py
@@ -133,7 +138,7 @@ jobs:
             cp overlay/gui/www/index.html staging/www/index.html
             grep -F '/cgi-bin/luci/' staging/www/index.html
             cp -a overlay/luci/. staging/
-            chmod 755 staging/usr/libexec/rpcd/mr6400 staging/etc/init.d/mr6400-reconnect
+            chmod 755 staging/usr/libexec/rpcd/mr6400 staging/etc/init.d/mr6400-reconnect staging/etc/init.d/mr6400-failover
             if [ "$VARIANT" = luci-lite ]; then packages="$packages luci-i18n-base-pl luci-i18n-ddns-pl"; fi
           fi
           chmod 755 staging/usr/sbin/* staging/etc/uci-defaults/*

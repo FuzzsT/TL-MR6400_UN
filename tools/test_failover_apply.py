@@ -7,7 +7,7 @@ import unittest
 BASE = pathlib.Path("overlay/luci/usr/sbin").resolve()
 
 class Trial(unittest.TestCase):
-    def run_trial(self, scenario="success", target="wifi2", expected="wifi1"):
+    def run_trial(self, scenario="success", target="wifi2", expected="wifi1", flag="--apply"):
         with tempfile.TemporaryDirectory() as d:
             root = pathlib.Path(d)
             (root/"config").mkdir()
@@ -28,8 +28,16 @@ class Trial(unittest.TestCase):
   "-q get wireless.mr_uplink.network") cat "$TEST_ROOT/active";;
   "-q get mrsetup.main.mode") echo wisp;;
   "-q get mrsetup.main.failover") echo 1;;
+  "-q get mrsetup.main.autofailover")
+    if [ "$SCENARIO" = autooff ] || { [ "$SCENARIO" = autoduring ] && [ "$(cat "$TEST_ROOT/active")" = wifi2 ]; }; then echo 0; else echo 1; fi;;
   changes) [ "$SCENARIO" != global ] || echo 'wireless.pending=true';;
   *) exit 1;;
+esac''',
+                "mr6400-failover-budget": '''echo "budget $*" >> "$LOG"
+case "$1" in
+ state) if [ "$SCENARIO" = exhausted ]; then echo exhausted; else echo ready; fi;;
+ reserve) [ "$SCENARIO" != reservefail ];;
+ *) exit 1;;
 esac''',
                 "mr6400-failover-preflight": '[ "$1" = wifi2 ] && [ "$SCENARIO" != global ]',
                 "ubus": '''printf 'ubus %s\n' "$*" >> "$LOG"
@@ -72,6 +80,10 @@ esac''',
                 p = root/name
                 p.write_text("#!/bin/sh\n"+body+"\n")
                 p.chmod(0o755)
+            if scenario=="actualbudget":
+                helper=(BASE/"mr6400-failover-budget").read_text()
+                helper=helper.replace("/tmp/mr6400-failover.auto",str(root/"ledger")).replace("/proc/uptime",str(root/"uptime"))
+                (root/"mr6400-failover-budget").write_text(helper)
             substitutions = {
                 "/tmp/mr6400-failover.lock": str(root/"lock"),
                 "/tmp/mr6400-failover.cooldown": str(root/"cooldown"),
@@ -84,12 +96,24 @@ esac''',
                 script = script.replace(old,new)
             env=dict(os.environ,PATH=d+":"+os.environ["PATH"],TEST_ROOT=d,
                      LOG=str(root/"log"),SCENARIO=scenario)
-            r=subprocess.run(["sh","-c",script,"apply","--apply",target,expected],
+            r=subprocess.run(["sh","-c",script,"apply",flag,target,expected],
                              env=env,capture_output=True,text=True,timeout=10)
             log=(root/"log").read_text() if (root/"log").exists() else ""
+            active_after=(root/"active").read_text().strip()
+            if scenario=="actualbudget":
+                self.assertEqual((root/"ledger").read_text(),"1000 wifi1 wifi2\n")
+                # Simulate return to the original profile and clearing the manual cooldown;
+                # the independent automatic budget must still block another trial.
+                (root/"active").write_text("wifi1\n")
+                (root/"cooldown").unlink()
+                repeated=subprocess.run(["sh","-c",script,"apply",flag,target,expected],
+                                        env=env,capture_output=True,text=True,timeout=10)
+                self.assertNotEqual(repeated.returncode,0)
+                self.assertEqual((root/"log").read_text().count("uci apply"),1)
+                self.assertEqual((root/"active").read_text().strip(),"wifi1")
             self.assertEqual((root/"lock").exists(),scenario=="locked",r.stderr)
             self.assertNotIn("testpassword",log+r.stdout+r.stderr)
-            return r,log,(root/"active").read_text().strip()
+            return r,log,active_after
 
     def test_confirm_on_two_good_samples(self):
         r,log,active=self.run_trial()
@@ -117,6 +141,7 @@ esac''',
         r,log,active=self.run_trial("rollbackfail")
         self.assertNotEqual(r.returncode,0)
         self.assertIn("rollback",r.stderr)
+        self.assertIn("rollback-unknown",r.stdout)
         self.assertNotIn("confirmed",r.stdout)
         self.assertNotIn("rolled-back",r.stdout)
 
@@ -128,6 +153,30 @@ esac''',
                 self.assertEqual(active,"wifi1")
                 self.assertNotIn("uci apply",log)
                 self.assertNotIn("uci rollback",log)
+
+    def test_automatic_attempt_reserves_budget_before_apply(self):
+        r,log,active=self.run_trial(flag="--auto")
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(active,"wifi2")
+        self.assertIn("budget reserve wifi1 wifi2",log)
+        self.assertLess(log.index("budget reserve"),log.index("uci apply"))
+        for scenario in ("autooff","exhausted","reservefail"):
+            r,log,active=self.run_trial(scenario,flag="--auto")
+            self.assertNotEqual(r.returncode,0)
+            self.assertNotIn("uci apply",log)
+            self.assertEqual(active,"wifi1")
+
+    def test_apply_integrates_real_volatile_budget(self):
+        r,log,active=self.run_trial("actualbudget",flag="--auto")
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(active,"wifi2")
+
+    def test_disable_automatic_mode_mid_transaction_rolls_back(self):
+        r,log,active=self.run_trial("autoduring",flag="--auto")
+        self.assertNotEqual(r.returncode,0)
+        self.assertIn("uci rollback",log)
+        self.assertNotIn("uci confirm",log)
+        self.assertEqual(active,"wifi1")
 
     def test_wrong_active_or_invalid_target(self):
         for target,expected in (("wifi1","wifi1"),("wan","wifi1"),("wifi2","wifi3"),("wifi2;id","wifi1")):

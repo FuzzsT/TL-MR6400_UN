@@ -1,0 +1,53 @@
+#!/bin/sh
+# Foreground procd worker. No respawn, no direct flash writes.
+[ "$#" -eq 0 ] || exit 2
+umask 077
+enabled() {
+    [ "$(uci -q get mrsetup.main.autofailover)" = 1 ] &&
+    [ "$(uci -q get mrsetup.main.failover)" = 1 ] &&
+    [ "$(uci -q get mrsetup.main.mode)" = wisp ]
+}
+enabled || exit 0
+lock=/tmp/mr6400-failover.daemon.lock
+mkdir "$lock" 2>/dev/null || exit 1
+out="$lock/result"
+child=''
+cleanup() {
+    if [ -n "$child" ]; then
+        kill -TERM "$child" 2>/dev/null || :
+        wait "$child" 2>/dev/null || :
+    fi
+    rm -f "$out"
+    rmdir "$lock"
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM HUP
+pause() {
+    sleep "$1" &
+    child=$!
+    wait "$child" || :
+    child=''
+}
+log() { logger -t mr6400-failover "$1"; }
+while enabled; do
+    state="$(mr6400-failover-budget state)" || { log 'Invalid automatic budget; stopped'; exit 1; }
+    case "$state" in
+        exhausted) log 'Automatic flash-write attempt budget exhausted; stopped'; exit 0 ;;
+        cooldown) pause 60; continue ;;
+        ready) ;;
+        *) exit 1 ;;
+    esac
+    mr6400-failover-run --auto >"$out" 2>/dev/null &
+    child=$!
+    if wait "$child"; then rc=0; else rc=$?; fi
+    child=''
+    result="$(cat "$out")" || exit 1
+    case "$rc:$result" in
+        0:confirmed) log 'Automatic trial confirmed'; pause 60 ;;
+        1:rolled-back) log 'Automatic trial rolled back'; pause 60 ;;
+        *:rollback-unknown|*:state-unknown) log 'Automatic trial state uncertain; stopped'; exit 1 ;;
+        0:idle) pause 15 ;;
+        1:no-candidate|1:) pause 60 ;;
+        *) log 'Unexpected automatic trial outcome; stopped'; exit 1 ;;
+    esac
+done

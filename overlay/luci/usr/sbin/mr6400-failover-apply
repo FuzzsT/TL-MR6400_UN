@@ -1,6 +1,11 @@
 #!/bin/sh
 # Experimental, bounded transaction. RPCD owns the rollback timer.
-[ "$#" -eq 3 ] && [ "$1" = --apply ] || exit 2
+[ "$#" -eq 3 ] || exit 2
+case "$1" in --apply|--auto) ;; *) exit 2 ;; esac
+action="$1"
+auto_enabled() {
+    [ "$action" != --auto ] || [ "$(uci -q get mrsetup.main.autofailover)" = 1 ]
+}
 target="$2"
 active="$3"
 valid_id() {
@@ -20,6 +25,7 @@ cleanup() {
             [ "$(uci -q get wireless.mr_uplink.network)" = "$active" ]; then
             echo rolled-back
         else
+            echo rollback-unknown
             echo 'rollback unconfirmed; rpcd timer may still be active' >&2
         fi
     fi
@@ -54,11 +60,14 @@ fingerprint() {
     sha256sum /etc/config/wireless /etc/config/network /etc/config/firewall /etc/config/mrsetup
 }
 recheck() {
-    [ "$(uci -q get wireless.mr_uplink.network)" = "$active" ] &&
+    auto_enabled && [ "$(uci -q get wireless.mr_uplink.network)" = "$active" ] &&
         mr6400-failover-preflight "$target" >/dev/null &&
         ! rpc_pending
 }
 recheck || exit 1
+if [ "$action" = --auto ]; then
+    [ "$(mr6400-failover-budget state)" = ready ] || exit 1
+fi
 [ "$(delta_count)" = 0 ] || exit 1
 before="$(fingerprint)" || exit 1
 read -r uptime rest </proc/uptime || exit 1
@@ -88,6 +97,10 @@ case "$now" in ''|*[!0-9]*) exit 1 ;; esac
 tmp="$(mktemp "${cooldown}.XXXXXX")" || exit 1
 printf '%s\n' "$now" >"$tmp" && mv -f "$tmp" "$cooldown" || { rm -f "$tmp"; exit 1; }
 
+if [ "$action" = --auto ]; then
+    auto_enabled && mr6400-failover-budget reserve "$active" "$target" || exit 1
+fi
+recheck || exit 1
 # Arm before calling apply: a timed-out RPC may have applied the changes.
 armed=1
 ubus -t 5 call uci apply "{\"ubus_rpc_session\":\"$sid\",\"rollback\":true,\"timeout\":120}" >/dev/null 2>&1 || exit 1
@@ -96,7 +109,7 @@ attempt=0
 while [ "$attempt" -lt 10 ]; do
     attempt=$((attempt+1))
     sleep 4
-    [ "$(uci -q get mrsetup.main.failover)" = 1 ] &&
+    auto_enabled && [ "$(uci -q get mrsetup.main.failover)" = 1 ] &&
         [ "$(uci -q get mrsetup.main.mode)" = wisp ] || exit 1
     changes="$(uci changes)" || exit 1
     [ -z "$changes" ] || exit 1
@@ -115,9 +128,11 @@ while [ "$attempt" -lt 10 ]; do
     fi
     good=0
 done
-[ "$good" -ge 2 ] || exit 1
+[ "$good" -ge 2 ] && auto_enabled &&
+    [ "$(uci -q get mrsetup.main.failover)" = 1 ] &&
+    [ "$(uci -q get mrsetup.main.mode)" = wisp ] || exit 1
 # If the timer expired or an external apply interfered, confirm fails closed.
 ubus -t 5 call uci confirm "$session" >/dev/null 2>&1 || exit 1
 armed=0
-ucode /usr/libexec/mr6400-failover-rpc.uc verify "$sid" "$target" "$active" >/dev/null 2>&1 || exit 1
+ucode /usr/libexec/mr6400-failover-rpc.uc verify "$sid" "$target" "$active" >/dev/null 2>&1 || { echo state-unknown; exit 1; }
 echo confirmed
