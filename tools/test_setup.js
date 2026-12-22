@@ -171,3 +171,20 @@ db.network.bridge={'.type':'device',name:'br-lan',type:'bridge',ports:['eth0.1']
 setup.mode('wisp','',{...bridge(),ip:'192.168.2.1'});
 assert.deepEqual(db.network.bridge.ports,['eth0.1']);
 console.log('Conditional Ethernet bridge and restoration OK');
+
+// A saved secured LAN AP must be available in routed wireless modes.
+for (const mode of ['wisp','sim']) {
+ reset();
+ db.wireless.default_radio0={'.type':'wifi-iface',mode:'ap',device:'radio0',network:'lan',ssid:'Local',encryption:'psk2',key:'localpass',disabled:'1'};
+ db.wireless.guest={'.type':'wifi-iface',mode:'ap',device:'radio0',network:'guest',encryption:'psk2',key:'guestpass',disabled:'1'};
+ setup.mode(mode,'internet',{...bridge(),ip:'192.168.2.1'});
+ assert.equal(db.wireless.default_radio0.disabled,'0');
+ assert.equal(db.wireless.default_radio0.key,'localpass');
+ assert.equal(db.wireless.default_radio0.ssid,'Local');
+ assert.equal(db.wireless.guest.disabled,'1');
+}
+reset();
+db.wireless.default_radio0={'.type':'wifi-iface',mode:'ap',device:'radio0',network:'lan',ssid:'Open',encryption:'none',disabled:'1'};
+setup.mode('sim','internet');
+assert.equal(db.wireless.default_radio0.disabled,'1');
+console.log('Secure local AP activation OK');
