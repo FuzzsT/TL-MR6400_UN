@@ -36,9 +36,10 @@ jobs:
           collect 50930070507 TL-MR6400-V7-luci-lite-EXPERIMENTAL LuCI-Lite-experimental
           collect 50930070507 TL-MR6400-V7-lowram-headless-EXPERIMENTAL Headless-experimental
           collect 50929046066 TL-MR6400-V7-UPSTREAM-REFERENCE-NOT-BOOT-TESTED SafeBoot-upstream-reference
+          collect 50935196118 TL-MR6400-V7-lowram-fastboot-EXPERIMENTAL FastBoot-build34-AP-WISP-SIM
           (cd assets; sha256sum *.zip > SHA256SUMS)
       - name: Publish prerelease
         run: |
           set -euo pipefail
-          tag=v7-aio-20261222
-          gh release create "$tag" assets/* --target "$GITHUB_SHA" --prerelease --title "TL-MR6400 V7 AIO - experimental" --notes "Five separate firmware archives. FastBoot baseline derives from user-reported working source, but this rebuild is not hardware tested. Other custom variants may bootloop. SafeBoot is an upstream reference, not a confirmed recovery. V7 only. Verify checksums and read included instructions."
+          tag=v7-aio-20261222-build34
+          gh release create "$tag" assets/* --target "$GITHUB_SHA" --prerelease --title "TL-MR6400 V7 AIO - experimental" --notes "Six separate firmware archives. Build 34 adds secured local AP activation, DHCP, WISP NAT and conditional Ethernet bridging; CI passed but hardware boot is untested. FastBoot baseline derives from user-reported working source, but this rebuild is not hardware tested. Other custom variants may bootloop. SafeBoot is an upstream reference, not a confirmed recovery. V7 only. Verify checksums and read included instructions."
