@@ -9,7 +9,9 @@ do routera; test przeprowadzać przez przewodowy LAN, mając kopię konfiguracji
 ## Zakres
 
 - WISP z jednym zarządzanym klientem Wi-Fi radio0; AP/WDS/LTE bez zmian.
-- Trzy kolejne nieudane próbki ICMP, co 15 sekund; wybór pierwszego
+- Ręczna próba: trzy kolejne nieudane próbki ICMP, co 15 sekund.
+  Usługa automatyczna wymaga dodatkowo dwóch nieudanych próbek co 30 s
+  (co najmniej 90 s między pierwszą i ostatnią próbką). Wybór pierwszego
   kwalifikującego się profilu według priorytetu 1–999 (domyślnie 100).
 - Oba interfejsy muszą należeć wyłącznie do istniejącej strefy WAN;
   profil zapasowy musi być DHCP, nieaktywny i mieć jednoznaczny SSID.

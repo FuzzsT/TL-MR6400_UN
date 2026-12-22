@@ -23,6 +23,23 @@ for failures in 0 1 2; do
         *:idle|*:'wait 0') echo idle; exit 0 ;;
         '0:wait 1'|'1:wait 2') sleep 15 ;;
         '2:switch')
+            # Automatic mode needs two further failed observations, separated by
+            # 30 s, before considering a disruptive transaction. Manual mode
+            # retains the existing shorter, explicitly requested window.
+            if [ "$action" = --auto ]; then
+                for extra in 1 2; do
+                    sleep 30
+                    auto_enabled || { echo idle; exit 0; }
+                    [ "$(uci -q get wireless.mr_uplink.network)" = "$active" ] || exit 1
+                    decision="$(mr6400-failover-monitor 2)" || exit 1
+                    [ "$(uci -q get wireless.mr_uplink.network)" = "$active" ] || exit 1
+                    case "$decision" in
+                        switch) ;;
+                        idle|'wait 0') echo idle; exit 0 ;;
+                        *) exit 1 ;;
+                    esac
+                done
+            fi
             candidates="$(mr6400-failover-candidates)" || exit 1
             if [ "$action" = --auto ]; then
                 target="$(printf '%s\n' "$candidates" | mr6400-failover-budget choose "$active")" || exit 1

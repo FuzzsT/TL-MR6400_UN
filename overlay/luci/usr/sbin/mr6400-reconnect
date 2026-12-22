@@ -7,7 +7,7 @@ ctl() { wpa_cli -p /var/run/wpa_supplicant -i "$clients" "$1" 2>/dev/null; }
 state="$(ctl status | sed -n 's/^wpa_state=//p')"
 case "$state" in
   COMPLETED) echo connected; exit 0;;
-  DISCONNECTED|INACTIVE|SCANNING) ;;
+  DISCONNECTED|INACTIVE) ;;
   *) exit 1;;
 esac
 [ "$(ctl reassociate)" = OK ] || exit 1

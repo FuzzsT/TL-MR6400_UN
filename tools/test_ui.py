@@ -30,6 +30,7 @@ const radio={isUp:()=>true,getWifiNetworks:async()=>[],getName:()=>'radio0',getS
   {ssid:'Open',signal:-79,channel:1,bssid:'00:11:22:33:44:56',encryption:{}}]}};
 const network={getWifiDevices:async()=>[radio],flushCache:()=>{},getWANNetworks:()=>[net],getWAN6Networks:()=>[],getNetworks:()=>[net]};
 const rpc={declare:({method})=>async(...args)=>{
+  if(method==='perfCheck')return {device:'wlan0',rx_mbps:8,tx_mbps:4,signal_dbm:-62,rx_phy_mbps:72.2,tx_phy_mbps:65,retries:6,tx_failed:2,rx_dropped:1,tx_dropped:0,cpu_percent:20,mem_kib:65000,power_save:'off'};
   if(method==='accessCheck')return {mode:'relay',lan_ip:'192.168.2.1',management_ip:'192.168.1.220',gateway:'192.168.1.1',gateway_ok:true,web_ok:true,lan_web_ok:true,firewall_ok:true,relay_ok:true};
   if(method==='wifiCheck')return {auth:'confirmed',dhcp:true,route:true,internet:true,local_ap:true,lan:true,dhcp_lan:true,firewall_config:true,firewall_runtime:'verified'};
   if(method.startsWith('dns'))return {ok:method==='dnsPublic'};
@@ -62,7 +63,7 @@ async function click(title) {
     if(tab==='Setup'){
       const mode=panel.querySelector('select');
       mode.value='wds'; mode.onchange();
-      for(let i=0;i<12;i++)await Promise.resolve();
+      await click('Skanuj Wi-Fi');
       const found=panel.querySelector('[aria-label="Znalezione sieci"]');
       if(!found.options[1]?.text.includes('TestNet') || !found.options[2]?.disabled)throw Error('scan');
       if(!panel.innerText.includes('WDS'))throw Error('bridge');
@@ -82,6 +83,8 @@ async function click(title) {
       await click('Skanuj sieci');
       window.setTimeout=timer;
       if(attempts!==2 || !panel.innerText.includes('TestNet'))throw Error('retry');
+      await click('Sprawdź stabilność łącza');
+      if(!panel.innerText.includes('72.2 Mb/s') || !panel.innerText.includes('20%'))throw Error('passive performance sample');
     }
     if(tab==='DNS'){
       await click('Sprawdź DNS');
@@ -129,6 +132,18 @@ async function click(title) {
   await click('Przejrzyj zmiany');
   if(selectedOptions.bss.ssid!=='TestNet' || !selectedOptions.localAp.change || selectedOptions.localAp.key!=='localpass123')throw Error('new AP setup');
   if(passwords[0].value || passwords[1].value)throw Error('password not cleared');
+  radio.getWifiNetworks=async()=>[{getMode:()=>'sta',isUp:()=>true,getActiveBSSID:()=>'00:11:22:33:44:55'}];
+  await openPage('mrsetup');
+  const mode3=panel.querySelector('[aria-label="Tryb pracy"]');
+  const before=scanCalls;
+  mode3.value='relay';mode3.onchange();
+  for(let i=0;i<30;i++)await Promise.resolve();
+  if(scanCalls!==before || !panel.innerText.includes('Skan automatyczny wstrzymany'))throw Error('live uplink auto scan guard');
+  await click('Skanuj Wi-Fi');
+  if(scanCalls!==before+1)throw Error('single live manual scan');
+  await click('Skanuj Wi-Fi');
+  if(scanCalls!==before+1 || !panel.innerText.includes('45 s'))throw Error('live scan cooldown');
+  radio.getWifiNetworks=async()=>[];
   await openPage('easy');
   await click('SMS');
   await click('SMS #4');

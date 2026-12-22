@@ -86,6 +86,8 @@ jobs:
           sh -n overlay/luci/usr/sbin/mr6400-access-check
           sh -n overlay/luci/etc/hotplug.d/iface/98-mr6400-access-check
           python3 tools/test_access_check.py
+          sh -n overlay/luci/usr/sbin/mr6400-perf-check
+          python3 tools/test_perf_check.py
           python3 tools/test_reconnect.py
           python3 tools/test_rpc.py
           python3 tools/test_modem.py
@@ -169,7 +171,7 @@ jobs:
           python3 tools/verify.py output "$fwtool" "$VARIANT" overlay/common overlay/luci overlay/gui
           cp intake/profiles.json intake/config.buildinfo intake/feeds.buildinfo output/
           cp intake/sha256sums output/OPENWRT-SHA256SUMS
-          cp docs/INSTALL-PL.md docs/FAILOVER-PL.md docs/WISP-PL.md docs/RELAY-PL.md output/
+          cp docs/INSTALL-PL.md docs/FAILOVER-PL.md docs/WISP-PL.md docs/RELAY-PL.md docs/STABILITY-PL.md output/
           printf 'variant=%s\nproject_commit=%s\nimagebuilder_sha256=%s\nsource=%s\n' "$VARIANT" "$GITHUB_SHA" "$EXPECTED_SHA" "$BASE" > output/PROVENANCE.txt
           cd output
           sha256sum ./* > SHA256SUMS

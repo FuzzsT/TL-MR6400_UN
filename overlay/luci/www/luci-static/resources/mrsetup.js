@@ -47,12 +47,12 @@ function localAPPlan(opt) {
   if (a.change===false) {
     if (!existing || !secureAP(existing) || existing.ssid===upstream)
       throw Error('Ustaw bezpieczną nazwę i hasło lokalnej sieci, różną od sieci głównej.');
-    return {section:existing['.name'],create:false,values:{disabled:'0'}};
+    return {section:existing['.name'],create:false,values:{disabled:'0',wmm:'1'}};
   }
   if (a.change!==true || !validSSID(a.ssid) || a.ssid===upstream || !validKey(a.key))
     throw Error('Lokalny AP: nazwa 1–32 bajty, inna niż uplink; hasło WPA2 8–63 znaki lub 64 znaki hex.');
   return {section:existing?.['.name'] || 'mr_local_ap',create:!existing,
-    values:{device:'radio0',mode:'ap',network:'lan',ssid:a.ssid,key:a.key,encryption:'psk2',ieee80211w:null,disabled:'0'}};
+    values:{device:'radio0',mode:'ap',network:'lan',ssid:a.ssid,key:a.key,encryption:'psk2',ieee80211w:null,disabled:'0',wmm:'1'}};
 }
 function savedProfile(opt) {
   return opt.profile ? uci.get('wireless','mr_saved_'+opt.profile) : null;
@@ -201,7 +201,7 @@ function configureLink(mode,opt,zone) {
     }
     write('wireless','radio0',{channel:'auto'});
     write('wireless','mr_uplink',{device:'radio0',mode:'sta',network:mode==='wds'?'lan':mode==='relay'?'mr_relay_wan':uplink,
-      wds:mode==='wds'?'1':null,disabled:'0',
+      wds:mode==='wds'?'1':null,disabled:'0',powersave:'0',
       ...(opt.profile?{ssid:savedProfile(opt).ssid,key:savedProfile(opt).key,encryption:savedProfile(opt).encryption,ieee80211w:savedProfile(opt).ieee80211w,bssid:null}:imported?{ssid:imported.ssid,key:imported.key,encryption:imported.encryption,ieee80211w:imported.ieee80211w}:opt.reuse?{}:{ssid:opt.bss.ssid,bssid:opt.lock?opt.bss.bssid:null,encryption:'psk2',key:opt.key})});
   } else if (isWireless(prev)) {
     uci.remove('wireless','mr_uplink');
@@ -241,6 +241,20 @@ return baseclass.extend({
     if (!p || p['.type']!=='mrprofile' || p.network!==id || uci.get('network',id,'proto')!=='dhcp')
       throw Error('Nieznany profil Wi-Fi.');
     write('wireless','mr_saved_'+id,{priority:String(value)});
+  },
+  stability(width20=false) {
+    const radio=uci.get('wireless','radio0'), sta=station();
+    const managed=sta?.['.name']==='mr_uplink' && isWireless(read('mode'));
+    const aps=localAPs().filter(p=>p.disabled!=='1' && secureAP(p));
+    if (radio?.band!=='2g' || (!managed && !aps.length) || typeof width20!=='boolean')
+      throw Error('Brak zgodnej sieci Wi-Fi 2,4 GHz.');
+    // Preserve user-selected channel, credentials, legacy and guest configurations.
+    if (width20 && !['HT20','HT40','HT40+','HT40-'].includes(radio.htmode))
+      throw Error('HT20 tylko dla istniejącego trybu 802.11n.');
+    if (managed)
+      write('wireless',sta['.name'],{powersave:'0'});
+    for (const a of aps) write('wireless',a['.name'],{wmm:'1'});
+    if (width20) write('wireless','radio0',{htmode:'HT20'});
   },
   recover(action) {
     const radio=uci.get('wireless','radio0');
@@ -361,7 +375,7 @@ return baseclass.extend({
         write('wireless','radio0',{disabled:'0'});
         if (mode==='wisp') write('mrsetup','main',{wisp_ap:plan.section});
       } else if (local && secureAP(local)) {
-        write('wireless',local['.name'],{disabled:'0'});
+        write('wireless',local['.name'],{disabled:'0',wmm:'1'});
         write('wireless','radio0',{disabled:'0'});
         if (mode==='wisp') write('mrsetup','main',{wisp_ap:local['.name']});
       } else if (mode==='wisp') write('mrsetup','main',{wisp_ap:null});

@@ -19,6 +19,10 @@ class Runner(unittest.TestCase):
 esac''',
                 "mr6400-failover-monitor": '''echo "monitor $1" >> "$LOG"
 case "$SCENARIO" in idle) echo idle; exit 0;; healthy) echo "wait 0"; exit 0;; esac
+if [ "$SCENARIO" = recovered ] && [ "$1" = 2 ]; then
+    if [ -f "$ROOT/third" ]; then echo "wait 0"; exit 0; fi
+    touch "$ROOT/third"
+fi
 case "$1" in
   0) echo "wait 1";;
   1) echo "wait 2"; [ "$SCENARIO" != changed ] || touch "$ROOT/changed";;
@@ -62,7 +66,10 @@ esac''',
     def test_automatic_selects_untried_profile(self):
         r,log=self.run_scenario(arg="--auto")
         self.assertEqual(r.returncode,0,r.stderr)
-        self.assertEqual(log[-2:],["budget choose wifi1","apply --auto wifi3 wifi1"])
+        self.assertEqual(log,["monitor 0","sleep 15","monitor 1","sleep 15","monitor 2","sleep 30","monitor 2","sleep 30","monitor 2","budget choose wifi1","apply --auto wifi3 wifi1"])
+        r,log=self.run_scenario("recovered",arg="--auto")
+        self.assertEqual(r.stdout.strip(),"idle")
+        self.assertFalse(any(x.startswith("apply") for x in log))
         for scenario in ("autooff","autonoeligible"):
             r,log=self.run_scenario(scenario,arg="--auto")
             self.assertFalse(any(x.startswith("apply") for x in log))

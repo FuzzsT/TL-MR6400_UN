@@ -8,7 +8,7 @@
 
 const methods = {};
 for (const [method, params] of Object.entries({
-  carrier: [], signal: [], probe: [], reconnect: [], dnsLocal: [], dnsPublic: [], wifiCheck: [], accessCheck: [], inbox: ['store'], message: ['store','id'], send: ['number','body']
+  carrier: [], signal: [], probe: [], reconnect: [], dnsLocal: [], dnsPublic: [], wifiCheck: [], accessCheck: [], perfCheck: [], inbox: ['store'], message: ['store','id'], send: ['number','body']
 })) methods[method] = rpc.declare({ object: 'mr6400', method, params, reject: true });
 
 async function request(method, ...args) {
@@ -88,13 +88,23 @@ function carrierLabel(c) {
 const scanInterface = rpc.declare({
   object:'iwinfo',method:'scan',params:['device'],expect:{results:[]},nobatch:true,reject:true
 });
-let scanning;
-async function scanWifi(progress) {
+let scanning, lastLiveScan=0;
+async function scanWifi(progress,manual=false) {
   if (scanning) return scanning;
   scanning=(async()=>{
     let completed=false;
-    for (let attempt=0;attempt<3;attempt++) {
-      progress.textContent='Szukam sieci 2,4 GHz • próba '+(attempt+1)+' z 3';
+    const initial=(await network.getWifiDevices()).find(r=>r.getName()==='radio0');
+    // Do not assume the radio is free if the live-state lookup fails.
+    const networks=initial ? await initial.getWifiNetworks() : [];
+    const linked=networks.some(n=>n.getMode()==='sta' && n.isUp() &&
+      n.getActiveBSSID() && n.getActiveBSSID()!=='00:00:00:00:00:00');
+    if(linked && !manual) throw Error('Aktywne połączenie Wi-Fi. Skan automatyczny wstrzymany, aby nie przerywać transmisji. Skanuj ręcznie tylko w razie potrzeby.');
+    if(linked && lastLiveScan && Date.now()-lastLiveScan<45000)
+      throw Error('Skan aktywnego łącza ograniczony do jednej próby na 45 s.');
+    if(linked) lastLiveScan=Date.now();
+    const attempts=linked?1:3;
+    for (let attempt=0;attempt<attempts;attempt++) {
+      progress.textContent='Szukam sieci 2,4 GHz • próba '+(attempt+1)+' z '+attempts;
       if (attempt) {
         await new Promise(resolve=>setTimeout(resolve,1500));
         await network.flushCache();
@@ -111,7 +121,7 @@ async function scanWifi(progress) {
         const visible=result.filter(b=>b.ssid && b.bssid);
         completed=true;
         if (visible.length) return visible.sort((a,b)=>b.signal-a.signal);
-      } catch(e) { if (attempt===2 && !completed) throw e; }
+      } catch(e) { if (attempt===attempts-1 && !completed) throw e; }
     }
     throw Error(completed?'Brak widocznych sieci 2,4 GHz. W zakładce Wi-Fi sprawdź radio i wstrzymaj połączenie z głównym routerem na czas skanu.':'Radio nie jest gotowe. Sprawdź ustawienia Wi-Fi przez LAN.');
   })();
@@ -135,7 +145,7 @@ async function wifiPage(show) {
     const progress=node('p');
     nearby.replaceChildren(progress);
     try {
-      const results=await scanWifi(progress);
+      const results=await scanWifi(progress,true);
       progress.textContent='Widoczne sieci • '+results.length;
       for (const b of results) nearby.append(row(b.ssid,b.signal+' dBm · kanał '+b.channel));
     } catch(e) { progress.textContent=e.message; }
@@ -194,7 +204,40 @@ async function wifiPage(show) {
       } else if (n.getMode()==='ap') detail.append(row('Sieć lokalna',n.isUp()?n.getActiveSSID():'Nieaktywna'));
     }
   } catch(e) { detail.append(node('p','Nie można odczytać stanu radia. '+e.message)); }
-  return grid(info,mapping,card('Sieci w pobliżu',scan,link('Konfiguruj połączenie ↗','status/mrsetup'),nearby),recovery,...(uci.get('mrsetup','main','mode')==='wisp'?[wispDiagnostics(true)]:[]));
+  return grid(info,mapping,card('Sieci w pobliżu',node('p','Skan może chwilowo przerwać ruch. Na połączonym STA: jedna próba na 45 s w tym panelu.'),scan,link('Konfiguruj połączenie ↗','status/mrsetup'),nearby),recovery,performancePanel(),...(uci.get('mrsetup','main','mode')==='wisp'?[wispDiagnostics(false)]:[]));
+}
+
+function performancePanel() {
+  const values=node('div'), status=node('p','Pasywny pomiar przez 2 s. Nie obciąża połączenia dodatkowym transferem.');
+  const sample=button('Sprawdź stabilność łącza',async()=>{
+    status.textContent='Odczyt liczników…';
+    try {
+      const r=await request('perfCheck'), val=(n,unit='')=>n==null?'Brak danych':n+unit;
+      values.replaceChildren(row('Interfejs',r.device||'Brak aktywnego uplinku'),
+        row('Bieżący ruch RX / TX',val(r.rx_mbps,' Mb/s')+' / '+val(r.tx_mbps,' Mb/s')),
+        row('Sygnał STA',val(r.signal_dbm,' dBm')),
+        row('Szybkość PHY RX / TX',val(r.rx_phy_mbps,' Mb/s')+' / '+val(r.tx_phy_mbps,' Mb/s')),
+        row('Retransmisje / błędy TX (próbka)',val(r.retries)+' / '+val(r.tx_failed)),
+        row('Odrzucone RX / TX (próbka)',val(r.rx_dropped)+' / '+val(r.tx_dropped)),
+        row('Obciążenie CPU',val(r.cpu_percent,'%')),
+        row('Dostępna pamięć',r.mem_kib==null?'Brak danych':(r.mem_kib/1024).toFixed(1)+' MiB'),
+        row('Oszczędzanie energii STA',r.power_save==='on'?'Włączone':r.power_save==='off'?'Wyłączone':'Nieznane'));
+      status.textContent='Szybkość PHY nie jest szybkością internetu. Próbka mierzy aktualny ruch, a nie maksimum przepustowości. Porównaj wyniki podczas spadku i normalnej pracy.';
+    } catch(e) {status.textContent=e.message;}
+  });
+  const narrow=node('input'); narrow.type='checkbox';
+  const narrowLabel=node('label',' HT20 — stabilniejszy kanał 20 MHz (może obniżyć maksymalną szybkość PHY)');
+  narrowLabel.prepend(narrow);
+  const review=button('Przygotuj ustawienia stabilności',async()=>{
+    try {
+      if(Object.keys(await uci.changes()).length) throw Error('Najpierw zastosuj lub wycofaj oczekujące zmiany.');
+      if(!window.confirm('WMM dla zabezpieczonych AP LAN, wyłączenie oszczędzania energii zarządzanego STA. Zastosowanie może chwilowo przerwać Wi-Fi. Kontynuować?'))return;
+      mrsetup.stability(narrow.checked);
+      await uci.save(); await ui.changes.init(); ui.changes.displayChanges();
+      status.textContent='Przejrzyj ustawienia i zastosuj przez LAN.';
+    } catch(e) {status.textContent=e.message;}
+  });
+  return card('Stabilność i przepustowość',sample,values,narrowLabel,review,status);
 }
 
 function accessDiagnostics(auto) {
@@ -332,12 +375,12 @@ async function settings(tab) {
   reuse.onchange=()=>{if(reuse.checked) profile.value=''; credentials.hidden=reuse.checked || !!profile.value; if(credentials.hidden) password.control.value='';};
   profile.onchange=()=>{if(profile.value) reuse.checked=false; credentials.hidden=reuse.checked || !!profile.value; if(credentials.hidden) password.control.value='';};
   let results=[];
-  const scan=button('Skanuj Wi-Fi',async()=>{
+  const runScan=async(manual)=>{
     results=[];
     found.replaceChildren(new Option('Wybierz sieć WPA2',''));
     scanStatus.textContent='Skanowanie 2,4 GHz…';
     try {
-      results=await scanWifi(scanStatus);
+      results=await scanWifi(scanStatus,manual);
       results.forEach((b,i)=>{
         const ok=b.encryption?.wpa?.includes(2) && b.encryption.authentication?.includes('psk');
         const option=new Option(b.ssid+' • '+b.signal+' dBm • kanał '+b.channel+' • '+b.bssid+(ok?'':' • poza WPA2-PSK'),String(i));
@@ -346,7 +389,8 @@ async function settings(tab) {
       });
       scanStatus.textContent='Znaleziono sieci: '+results.length+'. Skan nie sprawdza hasła ani obsługi WDS.';
     } catch(e) { scanStatus.textContent=e.message; }
-  });
+  };
+  const scan=button('Skanuj Wi-Fi',()=>runScan(true));
   const lock=node('input'), lockLabel=node('label','Połącz tylko z tym punktem (BSSID)');
   lock.type='checkbox';
   lockLabel.prepend(lock);
@@ -369,7 +413,10 @@ async function settings(tab) {
     local.hidden=wifi.hidden;
     reuse.onchange();
     if (!wifi.hidden && !reuse.checked && results.length===0 && !scan.disabled &&
-        (m==='wds' || profile.options.length<=1)) scan.click();
+        profile.options.length<=1) {
+      scan.disabled=true;
+      runScan(false).finally(()=>{scan.disabled=false;});
+    }
     field.hidden = !['backup','balance','sim'].includes(select.value);
     hint.textContent = dns ? 'Zmienia przekazywanie zapytań DNS przez dnsmasq dla klientów korzystających z routera. Nie aktualizuje nazwy DDNS.' : hints[select.value] || 'Połącz się przez LAN i wykonaj kopię ustawień przed zmianą trybu.';
   };
@@ -432,7 +479,7 @@ async function settings(tab) {
         } catch(e) { result.textContent='Nie udało się wykonać testu. '+e.message; }
       }),result);
   }
-  return grid(card(dns?'Serwery DNS':'Jak ma działać router?',current,select,hint,field,address,wifi,review,priorities,status),detail,...(!dns?[accessDiagnostics(['ap','wds','relay','wisp'].includes(saved)),wispDiagnostics(saved==='wisp')]:[]));
+  return grid(card(dns?'Serwery DNS':'Jak ma działać router?',current,select,hint,field,address,wifi,review,priorities,status),detail,...(!dns?[accessDiagnostics(['ap','wds','relay'].includes(saved)),wispDiagnostics(saved==='wisp')]:[]));
 }
 
 return baseclass.extend({

@@ -10,10 +10,27 @@ case "${INTERFACE#wifi}" in *[!0-9]*) return 0;; esac
     mkdir "$lock" 2>/dev/null || exit 0
     trap 'rmdir "$lock"' EXIT
     trap 'exit 1' INT TERM HUP
+    # Prevent bursts of expensive diagnostics on repeatedly flapping links.
+    read -r uptime _ </proc/uptime || exit 1
+    now=${uptime%%.*}
+    case "$now" in ''|*[!0-9]*) exit 1;; esac
+    stamp="$lock.last"
+    context="$(uci -q get mrsetup.main.mode):$INTERFACE"
+    previous='' last=''
+    if [ -f "$stamp" ]; then read -r previous last <"$stamp" || :; fi
+    case "$last" in ''|*[!0-9]*) last=0;; esac
+    if [ "$previous" = "$context" ] && [ "$now" -ge "$last" ] && [ "$((now-last))" -lt 90 ]; then exit 0; fi
+    printf '%s %s
+' "$context" "$now" >"$stamp" || exit 1
     sleep 3
     if [ "$(uci -q get mrsetup.main.mode)" = wisp ] &&
         [ "$INTERFACE" = "$(uci -q get wireless.mr_uplink.network)" ]; then
         result="$(/usr/sbin/mr6400-wisp-check)" || exit 1
         logger -t mr6400-wisp-check "$result"
+        # Run access check afterwards, never concurrently with WISP diagnosis.
+        if [ "$(uci -q get mrsetup.main.mode)" = wisp ] &&
+            [ "$INTERFACE" = "$(uci -q get wireless.mr_uplink.network)" ]; then
+            access="$(/usr/sbin/mr6400-access-check)" && logger -t mr6400-access-check "$access"
+        fi
     fi
 ) </dev/null >/dev/null 2>&1 &

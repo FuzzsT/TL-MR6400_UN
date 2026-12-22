@@ -1,0 +1,61 @@
+#!/bin/sh
+# A passive, two-second sample. No scan, speedtest traffic, writes or reconnect.
+export LC_ALL=C
+validdev() { case "$1" in ''|.|..|-*|*[!A-Za-z0-9_.-]*) return 1;; esac; [ "${#1}" -le 15 ]; }
+num() { printf '%s\n' "$1" | awk 'NR==1 && /^[0-9]+([.][0-9]+)?$/ {v=$0} END {if(NR==1 && v!="") print v+0; else print "null"}'; }
+# Return numeric signal, bitrate or station counters without identity data.
+statval() {
+    printf '%s\n' "$1" | awk -F: -v name="$2" '$1 ~ "^[[:space:]]*"name"$" {sub(/^[[:space:]]*/,"",$2);split($2,a,/[[:space:]]+/);if(a[1] ~ /^-?[0-9]+([.][0-9]+)?$/) print a[1]+0;exit}'
+}
+counter() { validdev "$dev" && cat "/sys/class/net/$dev/statistics/$1" 2>/dev/null; }
+cpu() { awk '$1=="cpu" {total=0; for(i=2;i<=9;i++)total+=$i;print total,$5+$6;exit}' /proc/stat; }
+delta() {
+    awk -v a="$1" -v b="$2" -v factor="$3" 'BEGIN{if(a ~ /^[0-9]+$/ && b ~ /^[0-9]+$/ && b>=a) printf "%.2f", (b-a)*factor; else printf "null"}'
+}
+wireless="$(ubus -t 2 call network.wireless status 2>/dev/null)"
+sta="$(printf '%s' "$wireless" | jsonfilter -e '@.radio0.interfaces[@.section="mr_uplink"].ifname' 2>/dev/null)"
+dev="$sta"
+if ! validdev "$dev"; then
+    sta=''
+    dev="$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1);exit}}')"
+fi
+validdev "$dev" || dev=''
+station() {
+    validdev "$sta" && command -v iw >/dev/null 2>&1 || return 0
+    timeout 2 iw dev "$sta" station dump 2>/dev/null
+}
+first="$(station)"
+r0="$(counter rx_bytes)"; t0="$(counter tx_bytes)"
+rd0="$(counter rx_dropped)"; td0="$(counter tx_dropped)"
+cpu0="$(cpu)"
+sleep 2
+r1="$(counter rx_bytes)"; t1="$(counter tx_bytes)"
+rd1="$(counter rx_dropped)"; td1="$(counter tx_dropped)"
+cpu1="$(cpu)"
+second="$(station)"
+# Counters sampled over two seconds nominal; rates are approximate.
+rx="$(delta "$r0" "$r1" 0.000004)"
+tx="$(delta "$t0" "$t1" 0.000004)"
+rd="$(delta "$rd0" "$rd1" 1)"
+td="$(delta "$td0" "$td1" 1)"
+retries="$(delta "$(statval "$first" 'tx retries')" "$(statval "$second" 'tx retries')" 1)"
+failed="$(delta "$(statval "$first" 'tx failed')" "$(statval "$second" 'tx failed')" 1)"
+peer1="$(printf '%s
+' "$first" | awk '$1=="Station"{print $2;exit}')"
+peer2="$(printf '%s
+' "$second" | awk '$1=="Station"{print $2;exit}')"
+if [ -z "$peer1" ] || [ "$peer1" != "$peer2" ]; then retries=null; failed=null; fi
+signal="$(statval "$second" signal)"
+case "$signal" in -[0-9]*|[0-9]*) ;; *) signal=null;; esac
+rxrate="$(num "$(statval "$second" 'rx bitrate')")"
+txrate="$(num "$(statval "$second" 'tx bitrate')")"
+load="$(awk -v a="$cpu0" -v b="$cpu1" 'BEGIN{split(a,x," ");split(b,y," ");d=y[1]-x[1];i=y[2]-x[2];if(d>0&&i>=0&&i<=d)printf "%.1f",100*(d-i)/d;else printf "null"}')"
+mem="$(num "$(awk '$1=="MemAvailable:" {print $2;exit}' /proc/meminfo)")"
+power=unknown
+if validdev "$sta" && command -v iw >/dev/null 2>&1; then
+    case "$(timeout 2 iw dev "$sta" get power_save 2>/dev/null)" in
+        *'Power save: on'*) power=on;;
+        *'Power save: off'*) power=off;;
+    esac
+fi
+printf '{"device":"%s","rx_mbps":%s,"tx_mbps":%s,"rx_dropped":%s,"tx_dropped":%s,"signal_dbm":%s,"rx_phy_mbps":%s,"tx_phy_mbps":%s,"retries":%s,"tx_failed":%s,"cpu_percent":%s,"mem_kib":%s,"power_save":"%s"}\n' "$dev" "$rx" "$tx" "$rd" "$td" "$signal" "$rxrate" "$txrate" "$retries" "$failed" "$load" "$mem" "$power"

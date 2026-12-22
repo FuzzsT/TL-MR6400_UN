@@ -16,7 +16,7 @@ wpa_cli(){
 with tempfile.TemporaryDirectory() as d:
     log=Path(d)/'attempt'
     for iface,state,code in [('','DISCONNECTED',2),('sta0\nsta1','INACTIVE',2),
-                              ('phy0-sta0','ASSOCIATING',1),('phy0-sta0','COMPLETED',0),
+                              ('phy0-sta0','SCANNING',1),('phy0-sta0','ASSOCIATING',1),('phy0-sta0','COMPLETED',0),
                               ('phy0-sta0','DISCONNECTED',0)]:
         result=subprocess.run(['sh','-c',mock+src],text=True,capture_output=True,
              env={'STATE':state,'IFACE':iface,'LOG':str(log)})

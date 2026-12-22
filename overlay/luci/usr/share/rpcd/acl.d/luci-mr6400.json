@@ -30,7 +30,8 @@
           "dnsLocal",
           "dnsPublic",
           "wifiCheck",
-          "accessCheck"
+          "accessCheck",
+          "perfCheck"
         ]
       }
     },

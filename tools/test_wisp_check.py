@@ -97,18 +97,19 @@ esac''',
         path=pathlib.Path("overlay/luci/etc/hotplug.d/iface/99-mr6400-wisp-check")
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d)
-            script=path.read_text().replace("/tmp/mr6400-wisp-check.lock",str(root/"lock")).replace("/usr/sbin/mr6400-wisp-check",str(root/"check"))
+            script=path.read_text().replace("/tmp/mr6400-wisp-check.lock",str(root/"lock")).replace("/usr/sbin/mr6400-wisp-check",str(root/"check")).replace("/usr/sbin/mr6400-access-check",str(root/"access"))
             (root/"hook").write_text(script)
             for name,body in {
                 "uci":'case "$*" in *mode) echo wisp;; *network) echo wifi1;; esac',
                 "sleep":'exit 0',
+                "access":'printf \'%s\\n\' \'{"web_ok":true}\'',
                 "check":'printf \'%s\\n\' \'{"auth":"confirmed"}\'',
                 "logger":'echo "$*" >> "$LOG"',
             }.items():
                 f=root/name;f.write_text("#!/bin/sh\n"+body+"\n");f.chmod(0o755)
-            for action,interface in [("ifdown","wifi1"),("ifup","wan"),("ifup","wifi1")]:
+            for action,interface in [("ifdown","wifi1"),("ifup","wan"),("ifup","wifi1"),("ifup","wifi1")]:
                 env=dict(os.environ,PATH=d+":"+os.environ["PATH"],ACTION=action,INTERFACE=interface,LOG=str(root/"log"))
                 subprocess.run(["sh","-c",'. "$1"; wait',"hotplug",str(root/"hook")],env=env,check=True,timeout=5)
-            self.assertEqual((root/"log").read_text().splitlines(),['-t mr6400-wisp-check {"auth":"confirmed"}'])
+            self.assertEqual((root/"log").read_text().splitlines(),['-t mr6400-wisp-check {"auth":"confirmed"}', '-t mr6400-access-check {"web_ok":true}'])
             self.assertFalse((root/"lock").exists())
 if __name__=="__main__":unittest.main()
