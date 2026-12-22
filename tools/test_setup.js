@@ -236,3 +236,20 @@ assert.equal(db.wireless.mr_uplink.bssid,undefined);
 assert.equal(db.network.wifi2.auto,'0');
 assert.equal(db.network.wifi1.auto,'1');
 console.log('Saved profile selection without password OK');
+
+ // Priority changes must not switch the active connection or expose credentials.
+ reset();
+ setup.mode('wisp','',first);
+ setup.mode('wisp','',second);
+ setup.priority('wifi1',10);
+ setup.priority('wifi2',20);
+ assert.equal(db.wireless.mr_saved_wifi1.priority,'10');
+ assert.equal(db.wireless.mr_saved_wifi2.priority,'20');
+ assert.equal(db.wireless.mr_uplink.network,'wifi2');
+ setup.mode('wisp','',{profile:'wifi1',ip:first.ip,gateway:first.gateway});
+ assert.equal(db.wireless.mr_saved_wifi1.priority,'10');
+ const beforePriority=JSON.stringify(db);
+ assert.throws(()=>setup.priority('wifi1',0));
+ assert.throws(()=>setup.priority('wifi99',10));
+ assert.equal(JSON.stringify(db),beforePriority);
+ console.log('Persistent Wi-Fi priority OK');
