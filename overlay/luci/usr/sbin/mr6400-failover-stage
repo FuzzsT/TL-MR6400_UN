@@ -2,11 +2,14 @@
 # Experimental staging only: private delta directory, no commit or reload.
 [ "$#" -eq 1 ] || exit 2
 target="$1"
-mr6400-failover-preflight "$target" >/dev/null || exit 1
 umask 077
-dir="$(mktemp -d /tmp/mr6400-stage.XXXXXX)" || exit 1
-trap 'rm -rf "$dir"' EXIT
+lock=/tmp/mr6400-failover.lock
+mkdir "$lock" || exit 1
+dir=
+trap '[ -z "$dir" ] || rm -rf "$dir"; rmdir "$lock"' EXIT
 trap 'exit 1' INT TERM
+mr6400-failover-preflight "$target" >/dev/null || exit 1
+dir="$(mktemp -d /tmp/mr6400-stage.XXXXXX)" || exit 1
 mkdir "$dir/config" "$dir/delta" || exit 1
 cp /etc/config/wireless /etc/config/network "$dir/config/" || exit 1
 active="$(uci -q get wireless.mr_uplink.network)" || exit 1
