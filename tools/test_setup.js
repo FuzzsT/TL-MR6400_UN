@@ -224,3 +224,15 @@ const beforeConflict=JSON.stringify(db);
 assert.throws(()=>setup.mode('wisp','',first));
 assert.equal(JSON.stringify(db),beforeConflict);
 console.log('Saved profile firewall conflict rejected without changes');
+
+// Select a previously saved profile without supplying its password again.
+reset();
+setup.mode('wisp','',{...first,lock:true});
+setup.mode('wisp','',{...second,lock:true});
+setup.mode('wisp','',{profile:'wifi1',ip:first.ip,gateway:first.gateway});
+assert.equal(db.wireless.mr_uplink.network,'wifi1');
+assert.equal(db.wireless.mr_uplink.key,first.key);
+assert.equal(db.wireless.mr_uplink.bssid,undefined);
+assert.equal(db.network.wifi2.auto,'0');
+assert.equal(db.network.wifi1.auto,'1');
+console.log('Saved profile selection without password OK');
