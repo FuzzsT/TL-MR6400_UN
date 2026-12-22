@@ -82,3 +82,15 @@ if [ "${1:-}" = "--lan-test" ]; then
         printf 'dns_probe=unavailable\n'
     fi
 fi
+
+printf '\n=== Management access ===\n'
+for field in proto ipaddr device gateway; do
+    value="$(uci -q get "network.lan.$field")" || continue
+    printf 'network.lan.%s=%s\n' "$field" "$value"
+done
+ip -4 addr show
+if command -v netstat >/dev/null 2>&1; then
+    netstat -lnt | awk '$1 ~ /^tcp/ && $4 ~ /:(80|443)$/ {print "web_listener=" $4}'
+else
+    printf 'web_listener=diagnostic_unavailable\n'
+fi
