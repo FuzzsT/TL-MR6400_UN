@@ -45,3 +45,13 @@ for field in ignore ra dhcpv6 ndp; do
     printf 'dhcp.lan.%s=%s\n' "$field" "$value"
 done
 cat /proc/loadavg
+
+printf '\n=== Hardware switch (if supported) ===\n'
+if command -v swconfig >/dev/null 2>&1; then
+    swconfig list | awk '/^Found: / {print $2}' | while read -r dev; do
+        printf 'switch=%s\n' "$dev"
+        swconfig dev "$dev" show 2>/dev/null | awk '/^Port [0-9]+:/ || /^[[:space:]]*link:/ {print}'
+    done
+else
+    printf 'swconfig unavailable; inspect per-port Linux interfaces above\n'
+fi
