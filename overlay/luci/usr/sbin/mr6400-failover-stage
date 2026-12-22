@@ -16,7 +16,12 @@ profile="wireless.mr_saved_$target"
 for field in ssid key encryption; do
     value="$(uci -q get "$profile.$field")" || exit 1
     [ -n "$value" ] || exit 1
-    uci -c "$dir/config" -P "$dir/delta" set "wireless.mr_uplink.$field=$value" || exit 1
+    # Quote UCI batch input; reject multiline values.
+    case "$value" in *'
+'*) exit 1 ;; esac
+    quoted="$(printf '%s' "$value" | sed "s/'/'\\\\''/g")" || exit 1
+    printf "set wireless.mr_uplink.%s='%s'\n" "$field" "$quoted" |
+        uci -c "$dir/config" -P "$dir/delta" batch >/dev/null || exit 1
 done
 uci -c "$dir/config" -P "$dir/delta" -q delete wireless.mr_uplink.bssid
 uci -c "$dir/config" -P "$dir/delta" -q delete wireless.mr_uplink.ieee80211w
