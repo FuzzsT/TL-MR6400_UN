@@ -1,0 +1,12 @@
+#!/bin/sh
+[ "$#" -eq 1 ] || exit 2
+target="$1"
+case "$target" in wifi[1-9]*) ;; *) exit 2 ;; esac
+case "${target#wifi}" in *[!0-9]*) exit 2 ;; esac
+[ "$(uci -q get mrsetup.main.failover)" = 1 ] || exit 1
+[ "$(uci -q get mrsetup.main.mode)" = wisp ] || exit 1
+changes="$(uci changes)" || exit 1
+[ -z "$changes" ] || exit 1
+candidates="$(mr6400-failover-candidates)" || exit 1
+printf '%s\n' "$candidates" | grep -Fxq "$target" || exit 1
+echo ready
