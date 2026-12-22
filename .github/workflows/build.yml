@@ -68,6 +68,8 @@ jobs:
           python3 tools/test_failover_preflight.py
           sh -n overlay/luci/usr/sbin/mr6400-failover-stage
           python3 tools/test_failover_stage.py
+          sh -n overlay/luci/usr/sbin/mr6400-failover-lock
+          python3 tools/test_failover_lock.py
           python3 tools/test_reconnect.py
           python3 tools/test_rpc.py
           python3 tools/test_modem.py
