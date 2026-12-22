@@ -175,3 +175,25 @@ assert.equal(db.firewall.mr_wisp_forward.dest,'wan');
 setup.mode('router','');
 assert.equal(db.firewall.mr_wisp_forward,undefined);
 console.log('WISP automatic NAT and forwarding OK');
+
+reset();
+setup.mode('ap','',bridge());
+// Simulate configuration drift while AP mode remains selected.
+db.dhcp.lan.ignore='0';
+db.dhcp.lan.ra='server';
+db.dhcp.lan.dhcpv6='server';
+db.dhcp.lan.ndp='relay';
+db.network.wan6.auto='1';
+setup.mode('ap','',bridge());
+assert.equal(db.dhcp.lan.ignore,'1');
+assert.equal(db.dhcp.lan.ra,'disabled');
+assert.equal(db.dhcp.lan.dhcpv6,'disabled');
+assert.equal(db.dhcp.lan.ndp,'disabled');
+assert.equal(db.network.wan6.auto,'0');
+setup.mode('router','');
+assert.equal(db.dhcp.lan.ignore,undefined);
+assert.equal(db.dhcp.lan.ra,'server');
+assert.equal(db.dhcp.lan.dhcpv6,'server');
+assert.equal(db.dhcp.lan.ndp,undefined);
+assert.equal(db.network.wan6.auto,undefined);
+console.log('Repeated AP setup repairs drift and preserves router settings OK');
