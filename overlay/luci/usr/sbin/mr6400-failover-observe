@@ -1,0 +1,20 @@
+#!/bin/sh
+# Manual observation only; no UCI writes or interface changes.
+[ "$#" -eq 0 ] || exit 2
+trap 'exit 0' INT TERM
+failures=0
+previous=''
+while :; do
+    active="$(uci -q get wireless.mr_uplink.network)"
+    if [ "$active" != "$previous" ]; then failures=0; previous="$active"; fi
+    decision="$(mr6400-failover-monitor "$failures")" || exit 1
+    case "$decision" in
+        idle) exit 0 ;;
+        'wait 0') failures=0 ;;
+        'wait 1') failures=1 ;;
+        'wait 2') failures=2 ;;
+        switch) logger -t mr6400-failover 'Uplink failure threshold reached; observation only'; failures=0; sleep 60; continue ;;
+        *) exit 1 ;;
+    esac
+    sleep 15
+done
