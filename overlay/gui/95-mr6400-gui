@@ -24,6 +24,7 @@ key="$(tr -d "-" < /proc/sys/kernel/random/uuid | cut -c1-24)"
 [ "${#key}" = 24 ] || exit 1
 uci set "$ap.key=$key"
 uci set "$ap.encryption=psk2"
+uci set "$ap.wmm=1"
 uci set "$ap.ssid=MR6400-V7"
 uci set "$ap.disabled=0"
 uci set wireless.radio0.disabled=0
