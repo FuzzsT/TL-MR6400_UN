@@ -94,3 +94,19 @@ if command -v netstat >/dev/null 2>&1; then
 else
     printf 'web_listener=diagnostic_unavailable\n'
 fi
+
+if [ "${1:-}" = "--lan-test" ]; then
+    printf '\n=== Wi-Fi performance (if supported) ===\n'
+    if command -v iw >/dev/null 2>&1; then
+        iw dev | awk '$1 == "Interface" {print $2}' | while read -r dev; do
+            printf 'wifi_interface=%s\n' "$dev"
+            iw dev "$dev" info 2>/dev/null | awk '$1 == "type" || $1 == "channel" {print}'
+            iw dev "$dev" station dump 2>/dev/null | awk '
+                /^Station / {printf "station=%d\n", ++n}
+                /^[[:space:]]*(signal:|signal avg:|tx bitrate:|rx bitrate:|tx retries:|tx failed:|tx packets:|rx packets:)/ {print}
+            '
+        done
+    else
+        printf 'iw unavailable\n'
+    fi
+fi
